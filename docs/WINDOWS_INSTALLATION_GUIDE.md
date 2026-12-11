@@ -16,7 +16,7 @@ References: [Windows 10 lifecycle](https://learn.microsoft.com/en-us/windows/rel
    ```powershell
    Get-FileHash .\ThonmarabuPOS_Setup.exe -Algorithm SHA256
    ```
-   Expected SHA-256 for this build: `16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3` (`45,220,408` bytes).
+   Expected SHA-256 for this build: `C7D82AFB2B5BF3537406E8B229E8C303FD2CCE5D46B7CB53F9CC1BD1FBECD992` (`45,220,076` bytes).
 3. **Administrator / Code Integrity approval:** This build's executables are currently **NotSigned**. If Windows Defender Application Control (WDAC) / Code Integrity enforces publisher or Enterprise signing level, the IT/security administrator must first either:
    - Sign `ThonmarabuPOS.exe`, bundled `.dll`/`.pyd` files, and `ThonmarabuPOS_Setup.exe` (including its extracted setup loader via Inno Setup `SignTool`) with a policy-trusted certificate, **or**
    - Approve an administrator rule covering the application bundle and installer/loader without weakening or disabling the policy.

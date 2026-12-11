@@ -3,21 +3,22 @@
 **Verification date:** 11 December 2026  
 **Source migration head:** `e6b18a9d72c4`  
 **Release status:** **CONDITIONALLY PACKAGED / NOT YET DEPLOYED ON SHOP DEVICE**. All 13 core
-application modules are integrated, automated tests (`217 passed`) and linter checks pass,
+application modules are integrated, automated tests (`224 passed`) and linter checks pass,
 and both the standalone PyInstaller bundle and Inno Setup installer were rebuilt and hashed
-after fixing the frozen `logging.config` packaging gap observed on ASUS Windows 11. The
-rebuilt standalone `ThonmarabuPOS.exe` passed a 20-second frozen launch smoke check with
-Python removed from `PATH`, plus frozen-bundle fresh database migration to `e6b18a9d72c4`
-and LoginWindow verification. However, both binaries remain **NotSigned**; authorized
-admin install/upgrade/uninstall checks and target ThinkPad on-device verification have not
-been executed yet.
+after updating login password policy to 4–6 numeric digits (`0-9`) on top of the frozen
+`logging.config` packaging fix. The rebuilt standalone `ThonmarabuPOS.exe` passed a 20-second
+frozen launch smoke check with Python removed from `PATH` against an isolated current-head
+database, plus frozen-bundle fresh database migration to `e6b18a9d72c4` and LoginWindow
+verification with a 4-digit Owner password. However, both binaries remain **NotSigned**;
+authorized admin install/upgrade/uninstall checks and target ThinkPad on-device verification
+have not been executed yet.
 
 ## Acceptance classification
 
 | Area | Status | Evidence and limit |
 |---|---|---|
 | Dashboard (`Overview`) | IMPLEMENTED AND AUTOMATED-TESTED | Live business-day/shift status, daily IST sales, bill count, cash/UPI/card totals, discounts/refunds/voids, quick navigation and open drafts/held list. |
-| Authentication & RBAC | IMPLEMENTED AND AUTOMATED-TESTED | Argon2id login for Owner, In-charge and Cashier, forced first-login password change, lockout, Owner recovery-key reset, idle timeout and service-layer permission enforcement. |
+| Authentication & RBAC | IMPLEMENTED AND AUTOMATED-TESTED | Argon2id login for Owner, In-charge and Cashier (4–6 digit numeric login passwords `0-9`), forced first-login password change, lockout, Owner recovery-key reset, idle timeout and service-layer permission enforcement. |
 | Menu Management (`Dish book`) | IMPLEMENTED AND AUTOMATED-TESTED | Categories, dishes, immutable sequential dish codes, availability toggles, Owner-only audited price changes, search and category/state filters. |
 | Business Management (`Shifts`) | IMPLEMENTED AND AUTOMATED-TESTED | Single open India-time business day, cashier shifts, opening/expected/counted cash and variance tracking, reasoned cross-user close and close blockers. |
 | Billing / POS (`Point of sale`, `Held bills`) | IMPLEMENTED AND AUTOMATED-TESTED | Counter/takeaway drafts, item search, `+`/`-`/remove, scrollable line list, role-limited discounts with higher-role PIN approval, hold/resume/discard and Owner held-line repricing. |
@@ -86,28 +87,28 @@ Final verification commands and observed results:
 
 - `uv lock --check`: **passed** (`Resolved 39 packages`).
 - `ruff check .`: **All checks passed**.
-- Full `pytest -q`: **217 passed in 223.28 seconds**, including `tests/test_ui_smoke.py`,
-  `tests/test_complete_pos_e2e.py`, `tests/test_application_flow.py`,
-  `tests/test_windows_runtime_dependencies.py` (verifying `logging.config` in the spec
-  and embedded `PYZ.pyz` archive inside `ThonmarabuPOS.exe`), and all migration, auth,
-  catalog, shift, billing, sales, refund, receipt and backup suites.
+- Full `pytest -q`: **224 passed in 151.02 seconds**, including `tests/test_auth_service.py`
+  (covering 4–6 digit numeric password validation and legacy password sign-in),
+  `tests/test_ui_smoke.py`, `tests/test_complete_pos_e2e.py`,
+  `tests/test_application_flow.py`, `tests/test_windows_runtime_dependencies.py`
+  (verifying `logging.config` in the spec and embedded `PYZ.pyz` archive inside
+  `ThonmarabuPOS.exe`), and all migration, catalog, shift, billing, sales, refund, receipt
+  and backup suites.
 - `alembic heads`: **`e6b18a9d72c4 (head)`**.
-- Frozen archive & executable verification on the rebuilt `2482C23B...` bundle (with Python
-  removed from `PATH` for `ThonmarabuPOS.exe` launches and disposable profiles; zero shop
-  files touched):
+- Frozen archive & executable verification on the rebuilt `6B8F8F45...` bundle (with Python
+  removed from `PATH` for `ThonmarabuPOS.exe` launches and isolated disposable profiles; zero
+  shop files touched):
   - **Frozen fresh DB migration & LoginWindow check:** Executed `prepare_database(...)`
     against a brand-new `thonmarabu-development.db` exclusively from `ThonmarabuPOS.exe`'s
     embedded `PYZ.pyz` + `_internal\base_library.zip`, verified `logging.config` loaded
     from the frozen archive, migrated all 12 revisions to `e6b18a9d72c4`, verified
-    `LoginWindow` Owner setup -> recovery key confirmation -> navigation to Staff sign-in
-    (`FROZEN_ARCHIVE_MIGRATION_AND_LOGIN_OK`), then launched `ThonmarabuPOS.exe` against
-    that freshly migrated DB with Python stripped from `PATH` (`alive=True`).
-  - **20-second frozen smoke check:** `ThonmarabuPOS.exe` stayed running for 20 seconds
-    against a disposable current-head database with Python stripped from `PATH`
-    (`FROZEN_SMOKE_20S_OK`).
-  - **Unversioned DB safety:** `ThonmarabuPOS.exe` refused to auto-migrate an unversioned
-    SQLite file (`original_unversioned.db`) and left its SHA-256 hash untouched
-    (`alive=True`, `original_untouched=True`).
+    `LoginWindow` Owner setup with a 4-digit password (`4829`) -> recovery key confirmation
+    -> navigation to Staff sign-in (`FROZEN_ARCHIVE_MIGRATION_AND_LOGIN_OK`), then launched
+    `ThonmarabuPOS.exe` against that freshly migrated disposable DB with Python stripped from
+    `PATH` (`FROZEN_20S_HEAD_DB_ALIVE=True` over 20 seconds).
+  - **Unversioned DB safety:** Launched `ThonmarabuPOS.exe` against an unversioned SQLite file
+    (`original_unversioned.db`); it refused auto-migration and left its SHA-256 hash untouched
+    (`UNTOUCHED=True`).
   - **Earlier frozen checks on same app code (prior to spec `hiddenimports` addition):**
     Empty first-launch prompt (`db_auto_created=False`), populated-DB launch,
     restored-backup launch, and tampered financial-chain refusal.
@@ -132,8 +133,8 @@ Artifacts:
 - Onedir application: `dist\ThonmarabuPOS\ThonmarabuPOS.exe`
 - Installer: `dist\installer\ThonmarabuPOS_Setup.exe`
 - Executable version: `0.1.0.0` (`THONMARABU SUVIGAARA UNAVAGAM POS`)
-- App size / SHA-256: `9,132,031` bytes / `2482C23B673F815DA840ED5D0E3DF806E4C3AB4C195C8B2D94FBD390F48550B2`
-- Installer size / SHA-256: `45,220,408` bytes / `16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3`
+- App size / SHA-256: `9,132,305` bytes / `6B8F8F4514ACA582DB78D0B2DF73653AD24A6865436BC30695A13AC86690665B`
+- Installer size / SHA-256: `45,220,076` bytes / `C7D82AFB2B5BF3537406E8B229E8C303FD2CCE5D46B7CB53F9CC1BD1FBECD992`
 - Authenticode signature status: **NotSigned** on both executables.
 
 ### External blockers before live shop deployment
@@ -148,9 +149,9 @@ Artifacts:
      Enterprise signing level.
    - **Alternative (Administrator Allow Rule):** Approve a WDAC supplemental policy /
      publisher or hash allow rule covering `ThonmarabuPOS.exe`
-     (`2482C23B673F815DA840ED5D0E3DF806E4C3AB4C195C8B2D94FBD390F48550B2`), its bundled
+     (`6B8F8F4514ACA582DB78D0B2DF73653AD24A6865436BC30695A13AC86690665B`), its bundled
      `.dll`/`.pyd` binaries, and an authorized deployment method for
-     `ThonmarabuPOS_Setup.exe` (`16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3`),
+     `ThonmarabuPOS_Setup.exe` (`C7D82AFB2B5BF3537406E8B229E8C303FD2CCE5D46B7CB53F9CC1BD1FBECD992`),
      noting that Inno Setup extracts a dynamically named `is-*.tmp` loader at runtime so a
      static hash on the setup `.exe` alone will not authorize the extracted loader.
    - Then perform clean install, desktop/Start Menu shortcut launch, upgrade, and uninstall

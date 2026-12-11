@@ -2336,6 +2336,8 @@ class UsersPage(QWidget):
             self.role.addItem(role, role)
         self.password = QLineEdit()
         self.password.setAccessibleName("Initial staff password")
+        self.password.setMaxLength(6)
+        self.password.setPlaceholderText("4 to 6 digits (0-9)")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.joining_date = QDateEdit()
         self.joining_date.setAccessibleName("Staff joining date")
@@ -2485,6 +2487,10 @@ class UsersPage(QWidget):
             [("temp_pw", "New temporary password"), ("confirm_pw", "Confirm temporary password")],
             self,
         )
+        prompt.inputs["temp_pw"].setMaxLength(6)
+        prompt.inputs["temp_pw"].setPlaceholderText("4 to 6 digits (0-9)")
+        prompt.inputs["confirm_pw"].setMaxLength(6)
+        prompt.inputs["confirm_pw"].setPlaceholderText("4 to 6 digits (0-9)")
         if prompt.exec() != prompt.DialogCode.Accepted:
             return
         values = prompt.values()

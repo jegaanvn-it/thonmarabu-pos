@@ -8,8 +8,8 @@ from app import models
 from app.services import auth_service, user_service
 from app.services.auth_service import LastActiveOwnerError
 
-PASSWORD = "Correct Horse Battery 42!"
-NEW_PASSWORD = "A Different Long Phrase 93!"
+PASSWORD = "4829"
+NEW_PASSWORD = "202699"
 def _owner_session(session):
     now = datetime.now(UTC)
     setup = auth_service.bootstrap_first_owner(

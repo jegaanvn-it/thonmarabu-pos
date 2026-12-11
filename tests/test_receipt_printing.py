@@ -58,7 +58,7 @@ def _user(session, role_name: str, code: str) -> models.User:
     user = models.User(
         user_code=code,
         name=f"{role_name} {code}",
-        password_hash=hash_password("Temporary-Test-Password-123!"),
+        password_hash=hash_password("123456"),
         role=role,
         joining_date=date(2026, 1, 1),
         is_active=True,

@@ -10,9 +10,9 @@ not statutory tax invoices.
 2. For a new installation, choose **Start with a fresh database**. For a replacement
    computer, choose **Restore encrypted backup**, select the `.tmbak` file, enter its
    key, and choose a new database file. Restore does not overwrite an existing database.
-3. On a fresh database, create the Owner user and a strong password. Write down the
-   one-time recovery key and keep it somewhere separate from the POS computer. Confirm
-   that the key was saved when prompted.
+3. On a fresh database, create the Owner user and a 4- to 6-digit numeric login
+   password (`0-9`). Write down the one-time recovery key and keep it somewhere separate
+   from the POS computer. Confirm that the key was saved when prompted.
 4. Before relying on the installation, create a second active Owner account. If one
    Owner account or its credentials become unavailable, the other Owner can manage staff
    and recover the installation.

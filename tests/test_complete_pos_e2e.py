@@ -66,12 +66,12 @@ def test_complete_pos_lifecycle_permissions_and_backup_restore(tmp_path, monkeyp
     monkeypatch.setenv("THONMARABU_DATABASE_PATH", str(db_path))
 
     engine, factory = _factory(db_path)
-    owner_temp = "Temp-Owner-Secret-1!"
-    owner_perm = "Owner-Strong-Pass-2!"
-    mgr_temp = "Temp-Manager-Secret-1!"
-    mgr_perm = "Manager-Strong-Pass-2!"
-    cashier_temp = "Temp-Cashier-Secret-1!"
-    cashier_perm = "Cashier-Strong-Pass-2!"
+    owner_temp = "1001"
+    owner_perm = "200200"
+    mgr_temp = "3003"
+    mgr_perm = "40040"
+    cashier_temp = "5005"
+    cashier_perm = "600600"
     backup_key = "Thonmarabu-Backup-Key-2026!"
 
     with factory() as session:
@@ -398,7 +398,7 @@ def test_complete_pos_lifecycle_permissions_and_backup_restore(tmp_path, monkeyp
         assert restore_result.database_path == restored_path.resolve()
         # Verify Owner can unlock/reset staff account
         user_service.reset_user_password(
-            session, actor=owner, user_id=cashier_id, temporary_password="New-Temp-Cashier-3!"
+            session, actor=owner, user_id=cashier_id, temporary_password="7007"
         )
         user_service.unlock_user(session, actor=owner, user_id=mgr_id)
         auth_service.logout(session, owner_auth)
@@ -438,18 +438,18 @@ def test_ui_all_modules_render_with_real_data(tmp_path, monkeypatch):
             session,
             user_code="OWN1",
             name="Owner UI",
-            password="Temp-UI-Password-1!",
+            password="1122",
             joining_date=date.today(),
         )
         auth_service.confirm_recovery_key(session, setup.recovery_key)
         auth_session = auth_service.login(
-            session, user_code="OWN1", password="Temp-UI-Password-1!"
+            session, user_code="OWN1", password="1122"
         )
         auth_service.change_password(
             session,
             auth_session,
-            current_password="Temp-UI-Password-1!",
-            new_password="Perm-UI-Password-2!",
+            current_password="1122",
+            new_password="223344",
         )
         actor = resolve_session_user(session, auth_session)
         business_day_service.open_business_day(session, actor=actor)

@@ -5,8 +5,8 @@ from functools import lru_cache
 from argon2 import PasswordHasher, Type, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-MIN_PASSWORD_LENGTH = 12
-MAX_PASSWORD_LENGTH = 256
+MIN_PASSWORD_LENGTH = 4
+MAX_PASSWORD_LENGTH = 6
 PIN_LENGTH = 6
 PRODUCTION_ARGON2_TIME_COST = 3
 PRODUCTION_ARGON2_MEMORY_COST = 65536
@@ -14,7 +14,7 @@ PRODUCTION_ARGON2_PARALLELISM = 4
 
 
 class PasswordPolicyError(ValueError):
-    """Raised when a password does not meet the local minimum length policy."""
+    """Raised when a password does not meet the local numeric credential policy."""
 
 
 class InvalidCredentialHashError(ValueError):
@@ -32,15 +32,15 @@ def password_hasher() -> PasswordHasher:
 
 
 def validate_password(password: str) -> None:
-    if not isinstance(password, str) or not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+    if (
+        not isinstance(password, str)
+        or not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH
+        or not password.isascii()
+        or not password.isdigit()
+    ):
         raise PasswordPolicyError(
-            f"password must contain between {MIN_PASSWORD_LENGTH} and "
-            f"{MAX_PASSWORD_LENGTH} characters"
+            f"password must contain {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} digits (0-9)"
         )
-    if not password.strip() or "\x00" in password:
-        raise PasswordPolicyError("password cannot be blank")
-    if len(set(password)) < 4:
-        raise PasswordPolicyError("password must contain at least four distinct characters")
 
 
 def validate_pin(pin: str) -> None:

@@ -16,8 +16,8 @@ from app.services.auth_service import (
 from app.services.credential_security import PasswordPolicyError, validate_pin
 from app.services.permissions import has_permission
 
-STRONG_PASSWORD = "Correct Horse Battery 42!"
-NEW_PASSWORD = "A Different Long Phrase 93!"
+STRONG_PASSWORD = "4829"
+NEW_PASSWORD = "202699"
 TEST_NOW = datetime.now(UTC)
 
 
@@ -77,13 +77,14 @@ def test_bootstrap_can_only_be_completed_once(stage5_session):
     assert stage5_session.scalar(select(func.count()).select_from(models.User)) == 1
 
 
-def test_bootstrap_rejects_weak_owner_password(stage5_session):
+@pytest.mark.parametrize("bad_password", ["123", "1234567", "12ab", "abcd", "１２３４", ""])
+def test_bootstrap_rejects_invalid_numeric_passwords(stage5_session, bad_password):
     with pytest.raises(PasswordPolicyError):
         auth_service.bootstrap_first_owner(
             stage5_session,
             user_code="OWNER001",
             name="Shop Owner",
-            password="short",
+            password=bad_password,
             joining_date=date(2026, 11, 29),
             now=TEST_NOW,
         )
@@ -91,16 +92,17 @@ def test_bootstrap_rejects_weak_owner_password(stage5_session):
     assert stage5_session.scalar(select(func.count()).select_from(models.User)) == 0
 
 
-def test_bootstrap_rejects_repeated_character_password(stage5_session):
-    with pytest.raises(PasswordPolicyError):
-        auth_service.bootstrap_first_owner(
-            stage5_session,
-            user_code="OWNER001",
-            name="Shop Owner",
-            password="aaaaaaaaaaaa",
-            joining_date=date(2026, 11, 29),
-            now=TEST_NOW,
-        )
+@pytest.mark.parametrize("valid_password", ["4829", "12345", "121299"])
+def test_bootstrap_accepts_four_to_six_digit_passwords(stage5_session, valid_password):
+    result = auth_service.bootstrap_first_owner(
+        stage5_session,
+        user_code="OWNER001",
+        name="Shop Owner",
+        password=valid_password,
+        joining_date=date(2026, 11, 29),
+        now=TEST_NOW,
+    )
+    assert result.user_id > 0
 
 
 def test_owner_must_confirm_recovery_key_before_login(stage5_session):

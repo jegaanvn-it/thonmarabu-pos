@@ -62,7 +62,7 @@ def owner_window(tmp_path, qt_app, monkeypatch):
         owner = models.User(
             user_code="OWNER",
             name="Test Owner",
-            password_hash=hash_password("Temporary-Test-Password-123!"),
+            password_hash=hash_password("123456"),
             role=role,
             joining_date=date.today(),
             is_active=True,

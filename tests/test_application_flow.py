@@ -36,8 +36,8 @@ def test_owner_catalog_shift_and_held_bill_persist_after_restart(tmp_path):
     database = tmp_path / "data" / "thonmarabu.db"
     prepare_database(database_path=database)
     first_engine, first_factory = _factory(database)
-    initial_password = "Temp-Owner-Password-42!"
-    permanent_password = "Owner-Permanent-Password-43!"
+    initial_password = "4242"
+    permanent_password = "434343"
 
     with first_factory() as session:
         setup = auth_service.bootstrap_first_owner(

@@ -125,6 +125,7 @@ class LoginWindow(QMainWindow):
         self.login_code.setAccessibleName("Staff code")
         self.login_password = QLineEdit()
         self.login_password.setAccessibleName("Password")
+        self.login_password.setPlaceholderText("4 to 6 digits (0-9)")
         self.login_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.login_password.returnPressed.connect(self._login)
         form.addRow("Staff code", self.login_code)
@@ -167,9 +168,13 @@ class LoginWindow(QMainWindow):
         self.setup_name.setAccessibleName("Owner name")
         self.setup_password = QLineEdit()
         self.setup_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.setup_password.setMaxLength(6)
+        self.setup_password.setPlaceholderText("4 to 6 digits (0-9)")
         self.setup_password.setAccessibleName("Owner password")
         self.setup_password_confirm = QLineEdit()
         self.setup_password_confirm.setEchoMode(QLineEdit.EchoMode.Password)
+        self.setup_password_confirm.setMaxLength(6)
+        self.setup_password_confirm.setPlaceholderText("4 to 6 digits (0-9)")
         self.setup_password_confirm.setAccessibleName("Confirm Owner password")
         self.setup_joining = QDateEdit()
         self.setup_joining.setCalendarPopup(True)
@@ -297,6 +302,8 @@ class LoginWindow(QMainWindow):
             self,
         )
         prompt.inputs["owner_code"].setEchoMode(QLineEdit.EchoMode.Normal)
+        prompt.inputs["new_password"].setMaxLength(6)
+        prompt.inputs["new_password"].setPlaceholderText("4 to 6 digits (0-9)")
         if prompt.exec() != prompt.DialogCode.Accepted:
             return
         values = prompt.values()

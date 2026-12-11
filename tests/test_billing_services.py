@@ -33,7 +33,7 @@ from app.services.billing_errors import (
 from app.services.permissions import AuthorizationError
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)
-PASSWORD = "Correct Horse Battery 42!"
+PASSWORD = "4829"
 
 
 def _user(session, *, code: str, role_name: str) -> models.User:

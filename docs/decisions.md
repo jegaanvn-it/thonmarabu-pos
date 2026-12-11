@@ -21,9 +21,8 @@ of legal invoice and receipt requirements is still required before live use.
 
 ## Stage 5 authentication and audit decisions
 
-- Passwords use Argon2id and require 12–256 characters with at least four distinct
-  characters; passphrases are accepted without character-class rules. Approval PINs are
-  exactly six ASCII digits and use Argon2id.
+- Login passwords use Argon2id and require 4 to 6 ASCII digits (`0-9`) for operator
+  convenience. Approval PINs are exactly six ASCII digits and use Argon2id.
 - Five consecutive password or approval-PIN failures cause a five-minute lock. Expiry
   resets that counter. Timestamps are UTC-aware in the service layer.
 - Auth sessions are held only in process memory, contain a random session identifier and

@@ -95,7 +95,7 @@ def test_stage8_upgrade_and_downgrade_preserve_prior_catalog_and_price_history(t
         owner = models.User(
             user_code="OWNER001",
             name="Migration Owner",
-            password_hash=credential_security.hash_password("Secure migration test 123!"),
+            password_hash=credential_security.hash_password("123456"),
             role=owner_role,
             joining_date=date(2026, 1, 1),
             is_active=True,

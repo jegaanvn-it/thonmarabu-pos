@@ -19,7 +19,7 @@ def _create_user(session, *, user_code: str, role_name: str) -> models.User:
     user = models.User(
         user_code=user_code,
         name=f"{role_name} {user_code}",
-        password_hash=credential_security.hash_password("Test password 123!"),
+        password_hash=credential_security.hash_password("123456"),
         role=role,
         joining_date=date(2026, 11, 30),
         is_active=True,
