@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
@@ -28,9 +28,10 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QTextBrowser,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -42,8 +43,8 @@ from app.printing.printer_settings import (
     load_printer_settings,
     save_printer_settings,
 )
-from app.printing.receipt import receipt_html
 from app.services import (
+    audit_query_service,
     auth_service,
     backup_service,
     billing_service,
@@ -64,11 +65,18 @@ from app.ui.components import (
     button,
     heading,
     inline_separator,
+    labelled_value,
     panel,
     parse_rupees,
     rupees,
+    rupees_input,
 )
-from app.ui.dialogs import ReasonPrompt, SecretPrompt, confirm_action
+from app.ui.dialogs import ReasonPrompt, SecretPrompt, confirm_action, fit_dialog_to_screen
+from app.ui.receipt_preview import (
+    prompt_record_refund,
+    prompt_request_void,
+    show_receipt_preview,
+)
 from app.ui.theme import BRASS, MUTED, PARCHMENT
 
 
@@ -87,51 +95,6 @@ def _money_input(default: str = "0.00") -> QLineEdit:
     return field
 
 
-def _show_receipt_preview(
-    parent: QWidget,
-    receipt,
-    *,
-    title: str,
-    accessible_name: str,
-    settings: PrinterSettings,
-) -> None:
-    preview = QDialog(parent)
-    preview.setWindowTitle(title)
-    screen = parent.screen()
-    available = screen.availableGeometry() if screen is not None else None
-    max_width = max(320, available.width() - 32) if available is not None else 560
-    max_height = max(280, available.height() - 32) if available is not None else 720
-    preview.resize(min(560, max_width), min(720, max_height))
-    preview.setMinimumSize(min(320, max_width), min(280, max_height))
-
-    layout = QVBoxLayout(preview)
-    notice = QLabel("On-screen receipt preview · Physical printing will be available in a future release.")
-    notice.setWordWrap(True)
-    notice.setAccessibleName("Physical printing availability notice")
-    notice.setObjectName("muted")
-    layout.addWidget(notice)
-    browser = QTextBrowser()
-    browser.setAccessibleName(accessible_name)
-    browser.setOpenExternalLinks(False)
-    browser.setStyleSheet("QTextBrowser { background:#fffdf8; color:#191815; padding:12px; }")
-    browser.setHtml(
-        receipt_html(
-            receipt,
-            paper_width_mm=settings.paper_width_mm,
-            font_family=settings.font_family,
-            restaurant_address=settings.restaurant_address,
-            restaurant_phone=settings.restaurant_phone,
-        )
-    )
-    receipt_width = round(settings.paper_width_mm * 96 / 25.4) + 46
-    browser.setFixedWidth(min(receipt_width, max(240, max_width - 40)))
-    layout.addWidget(browser, 1, Qt.AlignmentFlag.AlignHCenter)
-    close_button = button("Close", accent=True)
-    close_button.clicked.connect(preview.accept)
-    layout.addWidget(close_button)
-    preview.exec()
-
-
 def _ist_time(value) -> str:
     return value.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M IST")
 
@@ -140,24 +103,31 @@ class DashboardPage(QWidget):
     def __init__(self, host) -> None:
         super().__init__()
         self.host = host
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
-        layout.addWidget(
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
+        outer.addWidget(
             heading(
                 "Service at a glance",
                 "Operations",
-                "Business-day and shift status for this installation.",
+                "Daily sales, payment summary, business-day and shift status for this installation.",
             )
         )
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 6, 0)
+        layout.setSpacing(14)
 
         self.status_panel = panel()
         status_layout = QHBoxLayout(self.status_panel)
-        status_layout.setContentsMargins(18, 16, 18, 16)
+        status_layout.setContentsMargins(16, 14, 16, 14)
         self.day_label = QLabel("No business day is open")
         self.day_label.setWordWrap(True)
-        self.day_label.setStyleSheet(f"font-size:21px;font-weight:700;color:{PARCHMENT};")
+        self.day_label.setStyleSheet(f"font-size:19px;font-weight:700;color:{PARCHMENT};")
         self.shift_label = QLabel("No open shift")
+        self.shift_label.setWordWrap(True)
         self.shift_label.setObjectName("muted")
         status_layout.addWidget(self.day_label, 2)
         status_layout.addWidget(inline_separator())
@@ -179,16 +149,68 @@ class DashboardPage(QWidget):
         self.open_shift.clicked.connect(self._open_shift)
         self.close_shift.clicked.connect(self._close_shift)
 
+        kpi_panel = panel()
+        kpi_layout = QVBoxLayout(kpi_panel)
+        kpi_layout.addWidget(QLabel("TODAY'S SALES AND PAYMENT SUMMARY (IST)"))
+        self.kpi_grid = QGridLayout()
+        self.kpi_grid.setSpacing(10)
+        self.kpi_net_card = labelled_value("Net sales", "₹0.00")
+        self.kpi_bills_card = labelled_value("Completed bills", "0 · avg ₹0.00")
+        self.kpi_cash_card = labelled_value("Cash collected", "₹0.00")
+        self.kpi_upi_card = labelled_value("UPI collected", "₹0.00")
+        self.kpi_card_card = labelled_value("Card collected", "₹0.00")
+        self.kpi_corrections_card = labelled_value("Discounts & refunds", "₹0.00 / ₹0.00")
+        self._kpi_cards = [
+            self.kpi_net_card,
+            self.kpi_bills_card,
+            self.kpi_cash_card,
+            self.kpi_upi_card,
+            self.kpi_card_card,
+            self.kpi_corrections_card,
+        ]
+        for index, card in enumerate(self._kpi_cards):
+            self.kpi_grid.addWidget(card, index // 3, index % 3)
+        kpi_layout.addLayout(self.kpi_grid)
+
+        quick_nav = QHBoxLayout()
+        self.go_pos = button("Go to Point of Sale", accent=True)
+        self.go_history = button("View sales history")
+        self.go_reports = button("View full reports")
+        self.go_pos.clicked.connect(lambda: self.host.show_page("pos"))
+        self.go_history.clicked.connect(lambda: self.host.show_page("history"))
+        self.go_reports.clicked.connect(lambda: self.host.show_page("reports"))
+        quick_nav.addWidget(self.go_pos)
+        quick_nav.addWidget(self.go_history)
+        quick_nav.addWidget(self.go_reports)
+        quick_nav.addStretch(1)
+        kpi_layout.addLayout(quick_nav)
+        layout.addWidget(kpi_panel)
+
         bills = panel(inset=True)
         bills_layout = QVBoxLayout(bills)
         bills_layout.addWidget(QLabel("YOUR OPEN DRAFTS AND HELD BILLS"))
         self.bill_list = QListWidget()
         self.bill_list.setAccessibleName("Your draft and held bills")
-        self.bill_list.setMinimumHeight(150)
+        self.bill_list.setMinimumHeight(130)
         self.bill_list.itemDoubleClicked.connect(self._open_bill)
         bills_layout.addWidget(self.bill_list)
         layout.addWidget(bills)
         layout.addStretch(1)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+    @staticmethod
+    def _set_card_value(card: QWidget, text: str) -> None:
+        labels = card.findChildren(QLabel)
+        if len(labels) >= 2:
+            labels[1].setText(text)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "kpi_grid"):
+            cols = 2 if self.width() < 900 else 3
+            for index, card in enumerate(self._kpi_cards):
+                self.kpi_grid.addWidget(card, index // cols, index % cols)
 
     def refresh(self) -> None:
         snapshot = self.host.call_service(operations_query_service.get_operational_status)
@@ -207,6 +229,34 @@ class DashboardPage(QWidget):
         self.close_day.setEnabled(day is not None and self.host.can_close_day)
         self.open_shift.setEnabled(day is not None and own_shift is None)
         self.close_shift.setEnabled(own_shift is not None)
+        self.go_pos.setVisible("pos" in self.host.nav_buttons)
+        self.go_history.setVisible("history" in self.host.nav_buttons)
+        self.go_reports.setVisible("reports" in self.host.nav_buttons)
+
+        report_date = (
+            day.business_date
+            if day is not None
+            else datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        )
+        report = self.host.call_service(
+            sales_report_service.get_sales_report,
+            start_date=report_date,
+            end_date=report_date,
+        )
+        payments = report["payment_breakdown_paise"]
+        self._set_card_value(self.kpi_net_card, rupees(report["net_sales_paise"]))
+        self._set_card_value(
+            self.kpi_bills_card,
+            f"{report['completed_bill_count']} · avg {rupees(int(report['average_bill_paise']))}",
+        )
+        self._set_card_value(self.kpi_cash_card, rupees(payments["cash"]))
+        self._set_card_value(self.kpi_upi_card, rupees(payments["upi"]))
+        self._set_card_value(self.kpi_card_card, rupees(payments["card"]))
+        self._set_card_value(
+            self.kpi_corrections_card,
+            f"{rupees(report['discounts_paise'])} / {rupees(report['refunds_paise'])} ({report['cancelled_bill_count']} void)",
+        )
+
         self.bill_list.clear()
         for bill in self.host.call_service(billing_service.list_bills):
             if bill.status in {"draft", "held"}:
@@ -285,7 +335,7 @@ class ReportsPage(QWidget):
         layout = _page(
             "Sales & close reports",
             "Completed sales",
-            "Invoice-time reporting in India Standard Time; every printed document is a sales receipt, not a tax invoice.",
+            "Invoice-time reporting in India Standard Time; every generated receipt is a sales receipt, not a tax invoice.",
         )
         self.setLayout(layout)
         filters = QHBoxLayout()
@@ -314,33 +364,100 @@ class ReportsPage(QWidget):
         self.summary = QLabel("No report loaded")
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(
-            f"background:#201e19;border:1px solid #524a3a;padding:12px;color:{PARCHMENT};font-size:14px;"
+            f"background:#201e19;border:1px solid #524a3a;padding:10px;color:{PARCHMENT};font-size:13px;"
         )
         layout.addWidget(self.summary)
 
-        content = QHBoxLayout()
+        self.tabs = QTabWidget()
+        # Tab 1: Sales & Item Breakdown
+        sales_tab = QWidget()
+        sales_layout = QHBoxLayout(sales_tab)
         self.sale_table = QTableWidget(0, 4)
         self.sale_table.setHorizontalHeaderLabels(["Receipt", "Date / time", "Cashier", "Total"])
         self.sale_table.setAccessibleName("Completed sales in the selected date range")
         self.sale_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.sale_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.sale_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.sale_table.itemSelectionChanged.connect(self._update_actions)
-        content.addWidget(self.sale_table, 3)
+        sales_layout.addWidget(self.sale_table, 3)
 
-        requests_panel = panel(inset=True)
-        request_layout = QVBoxLayout(requests_panel)
-        request_layout.addWidget(QLabel("PENDING VOID REQUESTS"))
-        self.request_list = QListWidget()
-        self.request_list.setAccessibleName("Pending cancellation requests")
-        self.request_list.currentRowChanged.connect(self._update_actions)
-        request_layout.addWidget(self.request_list, 1)
+        item_panel = panel(inset=True)
+        item_layout = QVBoxLayout(item_panel)
+        item_layout.addWidget(QLabel("ITEM SALES"))
         self.item_table = QTableWidget(0, 4)
         self.item_table.setHorizontalHeaderLabels(["Dish", "Qty", "Category", "Gross"])
         self.item_table.setAccessibleName("Item sales in selected date range")
-        request_layout.addWidget(QLabel("ITEM SALES"))
-        request_layout.addWidget(self.item_table, 1)
-        content.addWidget(requests_panel, 2)
-        layout.addLayout(content, 1)
+        self.item_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        item_layout.addWidget(self.item_table, 2)
+        item_layout.addWidget(QLabel("CATEGORY SALES"))
+        self.category_table = QTableWidget(0, 2)
+        self.category_table.setHorizontalHeaderLabels(["Category", "Gross"])
+        self.category_table.setAccessibleName("Category sales in selected date range")
+        self.category_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        item_layout.addWidget(self.category_table, 1)
+        sales_layout.addWidget(item_panel, 2)
+        self.tabs.addTab(sales_tab, "Sales & Items")
+
+        # Tab 2: Cashier & Shift Performance
+        perf_tab = QWidget()
+        perf_layout = QHBoxLayout(perf_tab)
+        cashier_box = panel(inset=True)
+        cashier_layout = QVBoxLayout(cashier_box)
+        cashier_layout.addWidget(QLabel("CASHIER PERFORMANCE"))
+        self.cashier_table = QTableWidget(0, 3)
+        self.cashier_table.setHorizontalHeaderLabels(["Staff", "Bills", "Total sales"])
+        self.cashier_table.setAccessibleName("Cashier sales performance")
+        self.cashier_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        cashier_layout.addWidget(self.cashier_table)
+        perf_layout.addWidget(cashier_box, 1)
+
+        shift_box = panel(inset=True)
+        shift_layout = QVBoxLayout(shift_box)
+        shift_layout.addWidget(QLabel("SHIFT PERFORMANCE"))
+        self.shift_table = QTableWidget(0, 6)
+        self.shift_table.setHorizontalHeaderLabels(
+            ["Shift", "Cashier", "Sales", "Expected cash", "Counted cash", "Diff"]
+        )
+        self.shift_table.setAccessibleName("Shift performance and cash reconciliation")
+        self.shift_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        shift_layout.addWidget(self.shift_table)
+        perf_layout.addWidget(shift_box, 2)
+        self.tabs.addTab(perf_tab, "Cashier & Shifts")
+
+        # Tab 3: Refunds & Voids Audit
+        corrections_tab = QWidget()
+        corrections_layout = QHBoxLayout(corrections_tab)
+        void_box = panel(inset=True)
+        void_layout = QVBoxLayout(void_box)
+        void_header = QHBoxLayout()
+        void_header.addWidget(QLabel("VOID REQUESTS"))
+        self.void_scope = QComboBox()
+        self.void_scope.setAccessibleName("Void requests filter")
+        self.void_scope.addItem("Pending only", True)
+        self.void_scope.addItem("All void history", False)
+        self.void_scope.currentIndexChanged.connect(self.refresh)
+        void_header.addWidget(self.void_scope)
+        void_layout.addLayout(void_header)
+        self.request_list = QListWidget()
+        self.request_list.setAccessibleName("Cancellation and void requests")
+        self.request_list.currentRowChanged.connect(self._update_actions)
+        void_layout.addWidget(self.request_list, 1)
+        corrections_layout.addWidget(void_box, 1)
+
+        refund_box = panel(inset=True)
+        refund_layout = QVBoxLayout(refund_box)
+        refund_layout.addWidget(QLabel("REFUND HISTORY"))
+        self.refunds_table = QTableWidget(0, 6)
+        self.refunds_table.setHorizontalHeaderLabels(
+            ["Receipt", "Amount", "Method", "Staff", "Reason", "Time (IST)"]
+        )
+        self.refunds_table.setAccessibleName("Recorded refunds in selected date range")
+        self.refunds_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        refund_layout.addWidget(self.refunds_table, 1)
+        corrections_layout.addWidget(refund_box, 2)
+        self.tabs.addTab(corrections_tab, "Refunds & Voids")
+
+        layout.addWidget(self.tabs, 1)
 
         actions = QHBoxLayout()
         self.print_button = button("Preview sales receipt")
@@ -377,7 +494,16 @@ class ReportsPage(QWidget):
                 start_date=start,
                 end_date=end,
             )
-            requests = self.host.call_service(sales_report_service.list_cancellation_requests)
+            pending_only = bool(self.void_scope.currentData())
+            requests = self.host.call_service(
+                sales_report_service.list_cancellation_requests,
+                pending_only=pending_only,
+            )
+            refunds = self.host.call_service(
+                sales_report_service.list_refunds,
+                start_date=start,
+                end_date=end,
+            )
         except Exception as error:
             self.host.show_error(error)
             return
@@ -397,7 +523,9 @@ class ReportsPage(QWidget):
         for row, invoice in enumerate(self.invoices):
             values = (
                 invoice.invoice_number,
-                invoice.finalized_at.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d %b %Y %I:%M %p"),
+                invoice.finalized_at.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime(
+                    "%d %b %Y %I:%M %p"
+                ),
                 invoice.finalizer.name,
                 rupees(invoice.final_total_paise),
             )
@@ -407,6 +535,7 @@ class ReportsPage(QWidget):
                     cell.setData(Qt.ItemDataRole.UserRole, invoice.id)
                 self.sale_table.setItem(row, column, cell)
         self.sale_table.resizeColumnsToContents()
+
         self.item_table.setRowCount(len(report["item_sales"]))
         for row, item in enumerate(report["item_sales"]):
             for column, value in enumerate(
@@ -418,14 +547,68 @@ class ReportsPage(QWidget):
                 )
             ):
                 self.item_table.setItem(row, column, QTableWidgetItem(value))
+        self.item_table.resizeColumnsToContents()
+
+        categories = report["category_sales"]
+        self.category_table.setRowCount(len(categories))
+        for row, cat in enumerate(categories):
+            self.category_table.setItem(row, 0, QTableWidgetItem(cat["category_name"]))
+            self.category_table.setItem(row, 1, QTableWidgetItem(rupees(cat["gross_paise"])))
+        self.category_table.resizeColumnsToContents()
+
+        cashiers = report["cashier_performance"]
+        self.cashier_table.setRowCount(len(cashiers))
+        for row, entry in enumerate(cashiers):
+            self.cashier_table.setItem(row, 0, QTableWidgetItem(entry["name"]))
+            self.cashier_table.setItem(row, 1, QTableWidgetItem(str(entry["bill_count"])))
+            self.cashier_table.setItem(row, 2, QTableWidgetItem(rupees(entry["total_paise"])))
+        self.cashier_table.resizeColumnsToContents()
+
+        shifts = report["shift_performance"]
+        self.shift_table.setRowCount(len(shifts))
+        for row, entry in enumerate(shifts):
+            values = (
+                f"#{entry['shift_id']}",
+                entry["cashier"],
+                rupees(entry["sales_paise"]),
+                rupees(entry["expected_cash_paise"])
+                if entry["expected_cash_paise"] is not None
+                else "—",
+                rupees(entry["counted_cash_paise"])
+                if entry["counted_cash_paise"] is not None
+                else "—",
+                rupees(abs(entry["cash_difference_paise"]))
+                if entry["cash_difference_paise"] is not None
+                else "—",
+            )
+            for col, value in enumerate(values):
+                self.shift_table.setItem(row, col, QTableWidgetItem(value))
+        self.shift_table.resizeColumnsToContents()
+
         self.request_list.clear()
         for request in requests:
-            self.request_list.addItem(
-                f"{request.invoice.invoice_number} · {request.reason}"
+            item = QListWidgetItem(
+                f"[{request.status.upper()}] {request.invoice.invoice_number} · {request.reason}"
             )
-            self.request_list.item(self.request_list.count() - 1).setData(
-                Qt.ItemDataRole.UserRole, request.id
+            item.setData(Qt.ItemDataRole.UserRole, request.id)
+            item.setData(Qt.ItemDataRole.UserRole + 1, request.status)
+            self.request_list.addItem(item)
+
+        self.refunds_table.setRowCount(len(refunds))
+        for row, entry in enumerate(refunds):
+            values = (
+                entry["invoice_number"],
+                rupees(entry["amount_paise"]),
+                entry["method"].upper(),
+                entry["actor_name"],
+                entry["reason"],
+                entry["created_at"]
+                .astimezone(timezone(timedelta(hours=5, minutes=30)))
+                .strftime("%d %b %I:%M %p"),
             )
+            for col, value in enumerate(values):
+                self.refunds_table.setItem(row, col, QTableWidgetItem(value))
+        self.refunds_table.resizeColumnsToContents()
         self._update_actions()
 
     def _selected_invoice(self) -> models.Invoice | None:
@@ -434,12 +617,16 @@ class ReportsPage(QWidget):
 
     def _selected_request_id(self) -> int | None:
         item = self.request_list.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if item is None or item.data(Qt.ItemDataRole.UserRole + 1) != "pending":
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
 
     def _update_actions(self, *_args) -> None:
         selected = self._selected_invoice()
         self.print_button.setEnabled(selected is not None and self.host.can_reprint_bill)
-        self.refund_button.setEnabled(selected is not None and "refund.record" in self.host._permissions)
+        self.refund_button.setEnabled(
+            selected is not None and "refund.record" in self.host._permissions
+        )
         self.void_request_button.setEnabled(
             selected is not None and "cancellation.request" in self.host._permissions
         )
@@ -470,15 +657,8 @@ class ReportsPage(QWidget):
         invoice = self._selected_invoice()
         if invoice is None:
             return
-        prompt = ReasonPrompt("Request a void", "Reason for requesting this sale cancellation", self)
-        if prompt.exec() != prompt.DialogCode.Accepted:
-            return
-        if self.host.perform(
-            refund_service.request_cancellation,
-            invoice_id=invoice.id,
-            reason=prompt.reason(),
-        ):
-            self.refresh()
+        if prompt_request_void(self, self.host, invoice):
+            self.host.refresh_all()
 
     def decide_void(self) -> None:
         request_id = self._selected_request_id()
@@ -488,7 +668,9 @@ class ReportsPage(QWidget):
             self,
             "Decide void request",
             "Approve the full void and refund its original payment split? Choose No to reject.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if answer == QMessageBox.StandardButton.Cancel:
@@ -502,61 +684,21 @@ class ReportsPage(QWidget):
             approve=answer == QMessageBox.StandardButton.Yes,
             reason=prompt.reason(),
         ):
-            self.refresh()
+            self.host.refresh_all()
 
     def record_refund(self) -> None:
         invoice = self._selected_invoice()
         if invoice is None:
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"Refund {invoice.invoice_number}")
-        form = QFormLayout(dialog)
-        amount = _money_input(rupees(invoice.final_total_paise))
-        method = QComboBox()
-        method.addItems(["cash", "upi", "card"])
-        reference = QLineEdit()
-        reason = QLineEdit()
-        reason.setPlaceholderText("Required reason")
-        form.addRow("Amount (₹)", amount)
-        form.addRow("Payout method", method)
-        form.addRow("Reference", reference)
-        form.addRow("Reason", reason)
-        actions = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
-        )
-        actions.button(QDialogButtonBox.StandardButton.Ok).setText("Record refund")
-        form.addRow(actions)
-
-        def save_refund(clicked) -> None:
-            if actions.standardButton(clicked) == QDialogButtonBox.StandardButton.Cancel:
-                dialog.reject()
-                return
-            try:
-                amount_paise = parse_rupees(amount.text())
-                self.host.call_service(
-                    refund_service.record_refund,
-                    invoice_id=invoice.id,
-                    amount_paise=amount_paise,
-                    method=method.currentText(),
-                    reason=reason.text(),
-                    reference=reference.text() or None,
-                    idempotency_key=str(uuid4()),
-                )
-            except Exception as error:
-                self.host.show_error(error)
-                return
-            dialog.accept()
-            self.refresh()
-
-        actions.clicked.connect(save_refund)
-        dialog.exec()
+        if prompt_record_refund(self, self.host, invoice):
+            self.host.refresh_all()
 
     def preview_receipt(self) -> None:
         invoice = self._selected_invoice()
         if invoice is None:
             return
         try:
-            settings = load_printer_settings()
+            printer_settings = load_printer_settings()
             preview_receipt = self.host.call_service(
                 receipt_service.preview_invoice_print,
                 invoice_id=invoice.id,
@@ -564,12 +706,12 @@ class ReportsPage(QWidget):
         except Exception as error:
             self.host.show_error(error)
             return
-        _show_receipt_preview(
+        show_receipt_preview(
             self,
             preview_receipt,
             title="Sales receipt preview",
             accessible_name="Completed sales receipt preview",
-            settings=settings,
+            settings=printer_settings,
         )
 
 class PosPage(QWidget):
@@ -578,6 +720,7 @@ class PosPage(QWidget):
         self.host = host
         self.current_bill: models.Bill | None = None
         self.products: list[models.Product] = []
+        self._last_product_cols = 2
         layout = _page(
             "Point of sale",
             "Front counter",
@@ -585,8 +728,7 @@ class PosPage(QWidget):
         )
         self.setLayout(layout)
 
-        body = QHBoxLayout()
-        body.setSpacing(14)
+        self.body = QSplitter(Qt.Orientation.Horizontal)
         catalog = panel()
         catalog_layout = QVBoxLayout(catalog)
         filters = QHBoxLayout()
@@ -608,7 +750,7 @@ class PosPage(QWidget):
         self.products_grid.setSpacing(9)
         self.products_scroll.setWidget(self.products_container)
         catalog_layout.addWidget(self.products_scroll)
-        body.addWidget(catalog, 7)
+        self.body.addWidget(catalog)
 
         bill_panel = panel()
         bill_layout = QVBoxLayout(bill_panel)
@@ -628,17 +770,24 @@ class PosPage(QWidget):
         type_actions.addWidget(self.new_counter)
         type_actions.addWidget(self.new_takeaway)
         bill_layout.addLayout(type_actions)
-        self.bill_items = QVBoxLayout()
+
+        self.bill_items_scroll = QScrollArea()
+        self.bill_items_scroll.setWidgetResizable(True)
+        bill_items_container = QWidget()
+        self.bill_items = QVBoxLayout(bill_items_container)
+        self.bill_items.setContentsMargins(0, 0, 4, 0)
         self.bill_items.setSpacing(6)
-        bill_layout.addLayout(self.bill_items)
-        bill_layout.addStretch(1)
+        self.bill_items.addStretch(1)
+        self.bill_items_scroll.setWidget(bill_items_container)
+        bill_layout.addWidget(self.bill_items_scroll, 1)
+
         self.discount_label = QLabel("Discount · —")
         bill_layout.addWidget(self.discount_label)
         self.subtotal_label = QLabel("Subtotal · ₹0.00")
         bill_layout.addWidget(self.subtotal_label)
         self.total_label = QLabel("₹0.00")
         self.total_label.setAccessibleName("Final draft total")
-        self.total_label.setStyleSheet(f"font-size:34px;font-weight:800;color:{BRASS};")
+        self.total_label.setStyleSheet(f"font-size:30px;font-weight:800;color:{BRASS};")
         bill_layout.addWidget(self.total_label)
         tax = QLabel("NOT A TAX INVOICE · Draft bill only")
         tax.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -676,12 +825,33 @@ class PosPage(QWidget):
         ):
             actions.addWidget(widget, row // 2, row % 2)
         bill_layout.addLayout(actions)
-        body.addWidget(bill_panel, 5)
-        layout.addLayout(body, 1)
+        self.body.addWidget(bill_panel)
+        self.body.setStretchFactor(0, 7)
+        self.body.setStretchFactor(1, 5)
+        layout.addWidget(self.body, 1)
 
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search.setFocus)
         QShortcut(QKeySequence("F9"), self, activated=self.hold_bill)
         self.setObjectName("posPage")
+
+    def _product_columns(self) -> int:
+        viewport_width = self.products_scroll.viewport().width() if hasattr(self, "products_scroll") else 600
+        if viewport_width >= 760:
+            return 3
+        if viewport_width >= 430:
+            return 2
+        return 1
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "body"):
+            self.body.setOrientation(
+                Qt.Orientation.Vertical if self.width() < 860 else Qt.Orientation.Horizontal
+            )
+        cols = self._product_columns()
+        if cols != self._last_product_cols and self.products:
+            self._last_product_cols = cols
+            self.refresh_products()
 
     def refresh(self) -> None:
         categories = self.host.call_service(category_service.list_categories)
@@ -736,11 +906,13 @@ class PosPage(QWidget):
             empty.setObjectName("muted")
             self.products_grid.addWidget(empty, 0, 0)
             return
+        columns = self._product_columns()
+        self._last_product_cols = columns
         for index, product in enumerate(self.products):
             tile = QPushButton()
             tile.setObjectName(f"product-{product.id}")
             tile.setAccessibleName(f"Add {product.name_en}, {rupees(product.current_price_paise)}")
-            tile.setMinimumHeight(116)
+            tile.setMinimumHeight(104)
             tile.setStyleSheet(
                 "QPushButton { text-align:left; padding:8px; background:#302b22; border:1px solid #524a3a; }"
                 "QPushButton:hover { background:#3b3428; border-color:#c4a15d; }"
@@ -762,7 +934,7 @@ class PosPage(QWidget):
             text_box.addWidget(price)
             item_layout.addLayout(text_box, 1)
             tile.clicked.connect(lambda _checked=False, pid=product.id: self.add_product(pid))
-            self.products_grid.addWidget(tile, index // 2, index % 2)
+            self.products_grid.addWidget(tile, index // columns, index % columns)
 
     def create_bill(self, bill_type: str) -> None:
         try:
@@ -803,6 +975,7 @@ class PosPage(QWidget):
         self._clear_lines()
         bill = self.current_bill
         if bill is None:
+            self.bill_items.addStretch(1)
             self.bill_status.setText("No draft selected")
             self.subtotal_label.setText("Subtotal · ₹0.00")
             self.discount_label.setText("Discount · —")
@@ -868,6 +1041,7 @@ class PosPage(QWidget):
             row_layout.addWidget(plus)
             row_layout.addWidget(remove)
             self.bill_items.addWidget(row)
+        self.bill_items.addStretch(1)
         self.subtotal_label.setText(f"Subtotal · {rupees(bill.subtotal_paise)}")
         self.discount_label.setText(
             f"Discount · {rupees(bill.discount_paise)}"
@@ -892,21 +1066,28 @@ class PosPage(QWidget):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Complete sale and record payment")
-        dialog.setMinimumSize(500, 470)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(
-            QLabel(
-                f"Final total: <b>{rupees(bill.final_total_paise)}</b><br>"
-                "Split the exact amount across cash, UPI and card. UPI/card entries "
-                "require the cashier to confirm the payment manually."
-            )
+        fit_dialog_to_screen(dialog, 520, 480)
+        outer = QVBoxLayout(dialog)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        summary_label = QLabel(
+            f"Final total: <b>{rupees(bill.final_total_paise)}</b><br>"
+            "Split the exact amount across cash, UPI and card. UPI/card entries "
+            "require the cashier to confirm the payment manually."
         )
+        summary_label.setWordWrap(True)
+        layout.addWidget(summary_label)
         controls = QGridLayout()
         method = QComboBox()
+        method.setAccessibleName("Payment method")
         method.addItems(["Cash", "UPI", "Card"])
-        amount = _money_input(rupees(bill.final_total_paise))
-        tendered = _money_input(rupees(bill.final_total_paise))
+        amount = _money_input(rupees_input(bill.final_total_paise))
+        tendered = _money_input(rupees_input(bill.final_total_paise))
+        tendered.setAccessibleName("Cash tendered in rupees")
         reference = QLineEdit()
+        reference.setAccessibleName("Payment reference")
         reference.setPlaceholderText("Optional transaction reference")
         confirmed = QCheckBox("I manually confirmed this UPI/card payment")
         controls.addWidget(QLabel("Method"), 0, 0)
@@ -919,19 +1100,34 @@ class PosPage(QWidget):
         controls.addWidget(reference, 3, 1)
         controls.addWidget(confirmed, 4, 0, 1, 2)
         layout.addLayout(controls)
+
+        def sync_method_fields() -> None:
+            is_cash = method.currentText().lower() == "cash"
+            tendered.setEnabled(is_cash)
+            confirmed.setEnabled(not is_cash)
+            if is_cash:
+                confirmed.setChecked(False)
+
+        method.currentIndexChanged.connect(sync_method_fields)
+        sync_method_fields()
+
         table = QTableWidget(0, 4)
         table.setHorizontalHeaderLabels(["Method", "Applied", "Tendered", "Change"])
         table.setAccessibleName("Payment split for this sale")
+        table.setMinimumHeight(100)
         layout.addWidget(table, 1)
         balance = QLabel()
         layout.addWidget(balance)
         entries: list[dict] = []
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
         finalized = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
         )
         finalized.button(QDialogButtonBox.StandardButton.Ok).setText("Complete sale")
         finalized.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
-        layout.addWidget(finalized)
+        outer.addWidget(finalized)
 
         def refresh_payments() -> None:
             paid = sum(row["amount_paise"] for row in entries)
@@ -948,14 +1144,19 @@ class PosPage(QWidget):
                         "—" if row.get("tendered_paise") is None else rupees(row["tendered_paise"])
                     ),
                 )
-                table.setItem(index, 3, QTableWidgetItem(rupees(row["change_paise"])))
+                change_paise = (
+                    row["tendered_paise"] - row["amount_paise"]
+                    if row.get("tendered_paise") is not None
+                    else 0
+                )
+                table.setItem(index, 3, QTableWidgetItem(rupees(change_paise)))
             finalized.button(QDialogButtonBox.StandardButton.Ok).setEnabled(
                 paid == bill.final_total_paise
             )
 
         def add_payment() -> None:
             try:
-                amount_paise = parse_rupees(amount.text())
+                amount_paise = parse_rupees(amount.text(), allow_zero=False)
                 already_paid = sum(row["amount_paise"] for row in entries)
                 if amount_paise <= 0 or already_paid + amount_paise > bill.final_total_paise:
                     raise ValueError("Payment amount must be positive and cannot exceed the remaining total.")
@@ -975,8 +1176,9 @@ class PosPage(QWidget):
                         raise ValueError("Confirm the UPI/card payment manually before adding it.")
                     row["manual_confirmation"] = True
                 entries.append(row)
-                amount.setText(rupees(bill.final_total_paise - already_paid - amount_paise))
-                tendered.setText(amount.text())
+                remaining_paise = max(0, bill.final_total_paise - already_paid - amount_paise)
+                amount.setText(rupees_input(remaining_paise))
+                tendered.setText(rupees_input(remaining_paise))
                 reference.clear()
                 confirmed.setChecked(False)
                 refresh_payments()
@@ -991,6 +1193,10 @@ class PosPage(QWidget):
             row = table.currentRow()
             if row >= 0:
                 entries.pop(row)
+                paid = sum(item["amount_paise"] for item in entries)
+                remaining_paise = max(0, bill.final_total_paise - paid)
+                amount.setText(rupees_input(remaining_paise))
+                tendered.setText(rupees_input(remaining_paise))
                 refresh_payments()
 
         remove.clicked.connect(remove_payment)
@@ -1022,12 +1228,31 @@ class PosPage(QWidget):
             dialog.accept()
             self.host.current_bill_id = None
             self.host.refresh_all()
-            QMessageBox.information(
+            answer = QMessageBox.question(
                 self,
                 "Sale completed",
                 f"Sale {invoice.invoice_number} is complete.\n\n"
-                "SALES RECEIPT — NOT A TAX INVOICE",
+                "SALES RECEIPT — NOT A TAX INVOICE\n\n"
+                "Preview the generated sales receipt on screen now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
             )
+            if answer == QMessageBox.StandardButton.Yes:
+                try:
+                    printer_settings = load_printer_settings()
+                    receipt = self.host.call_service(
+                        receipt_service.preview_invoice_print,
+                        invoice_id=invoice.id,
+                    )
+                    show_receipt_preview(
+                        self,
+                        receipt,
+                        title="Sales receipt preview",
+                        accessible_name="Completed sales receipt preview",
+                        settings=printer_settings,
+                    )
+                except Exception as error:
+                    self.host.show_error(error)
 
         finalized.clicked.connect(finish_sale)
         refresh_payments()
@@ -1038,7 +1263,7 @@ class PosPage(QWidget):
         if bill is None or bill.status not in {"draft", "held"}:
             return
         try:
-            settings = load_printer_settings()
+            printer_settings = load_printer_settings()
         except ValueError as error:
             self.host.show_error(error)
             return
@@ -1068,12 +1293,12 @@ class PosPage(QWidget):
             self.host.show_error(error)
             return
 
-        _show_receipt_preview(
+        show_receipt_preview(
             self,
             preview_receipt,
             title="Draft receipt preview",
             accessible_name="Draft receipt preview",
-            settings=settings,
+            settings=printer_settings,
         )
 
     def _change_quantity(self, item, quantity: int) -> None:
@@ -1318,10 +1543,16 @@ class HeldBillsPage(QWidget):
             "Resume work without losing its original item and price snapshots.",
         )
         self.setLayout(layout)
-        split = QHBoxLayout()
+        self.split = QSplitter(Qt.Orientation.Horizontal)
         own = panel()
         own_layout = QVBoxLayout(own)
-        own_layout.addWidget(QLabel("YOUR DRAFTS AND HELD BILLS"))
+        own_header = QHBoxLayout()
+        own_header.addWidget(QLabel("YOUR DRAFTS AND HELD BILLS"))
+        self.refresh_button = button("Refresh")
+        self.refresh_button.clicked.connect(self.refresh)
+        own_header.addStretch(1)
+        own_header.addWidget(self.refresh_button)
+        own_layout.addLayout(own_header)
         notice = QLabel("NOT A TAX INVOICE · Draft and held bills only")
         notice.setStyleSheet("color:#d1b878;font-weight:700;letter-spacing:1px;")
         notice.setAccessibleName("Not a tax invoice notice")
@@ -1336,7 +1567,8 @@ class HeldBillsPage(QWidget):
         own_actions.addWidget(self.resume_own)
         own_actions.addWidget(self.discard_own)
         own_layout.addLayout(own_actions)
-        split.addWidget(own, 3)
+        self.split.addWidget(own)
+
         other = panel()
         other_layout = QVBoxLayout(other)
         other_layout.addWidget(QLabel("TEAM HELD BILLS"))
@@ -1351,8 +1583,17 @@ class HeldBillsPage(QWidget):
         self.reprice_button = button("Owner · reprice selected held bill")
         self.reprice_button.clicked.connect(self._reprice)
         other_layout.addWidget(self.reprice_button)
-        split.addWidget(other, 2)
-        layout.addLayout(split, 1)
+        self.split.addWidget(other)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 2)
+        layout.addWidget(self.split, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "split"):
+            self.split.setOrientation(
+                Qt.Orientation.Vertical if self.width() < 820 else Qt.Orientation.Horizontal
+            )
 
     @staticmethod
     def _table() -> QTableWidget:
@@ -1544,9 +1785,18 @@ class ShiftPage(QWidget):
         actions.addWidget(self.open_shift)
         actions.addWidget(self.close_shift)
         layout.addLayout(actions)
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ["Staff", "Status", "Opened", "Closed", "Counted cash"]
+            [
+                "Staff",
+                "Status",
+                "Opened",
+                "Closed",
+                "Opening cash",
+                "Expected cash",
+                "Counted cash",
+                "Difference",
+            ]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -1572,6 +1822,10 @@ class ShiftPage(QWidget):
         self.open_shift.setEnabled(day is not None and own is None)
         self.table.setRowCount(len(shifts))
         for row, shift in enumerate(shifts):
+            diff_text = "—"
+            if shift.cash_difference_paise is not None:
+                sign = "+" if shift.cash_difference_paise > 0 else "−" if shift.cash_difference_paise < 0 else ""
+                diff_text = f"{sign}{rupees(abs(shift.cash_difference_paise))}"
             fields = (
                 shift.owner.name,
                 shift.status.title(),
@@ -1583,7 +1837,10 @@ class ShiftPage(QWidget):
                 )
                 if shift.closed_at
                 else "—",
+                rupees(shift.opening_cash_paise),
+                rupees(shift.expected_cash_paise) if shift.expected_cash_paise is not None else "—",
                 rupees(shift.counted_cash_paise) if shift.counted_cash_paise is not None else "—",
+                diff_text,
             )
             for col, value in enumerate(fields):
                 item = QTableWidgetItem(value)
@@ -1591,6 +1848,7 @@ class ShiftPage(QWidget):
                     item.setData(Qt.ItemDataRole.UserRole, shift.id)
                     item.setData(Qt.ItemDataRole.UserRole + 1, shift.user_id)
                 self.table.setItem(row, col, item)
+        self.table.resizeColumnsToContents()
         self.close_shift.setEnabled(self.table.rowCount() > 0)
 
     def _open_day(self) -> None:
@@ -1687,7 +1945,7 @@ class CatalogPage(QWidget):
             "Dish codes are sequential and immutable. Price changes are owner-only and audited.",
         )
         self.setLayout(layout)
-        tabs = QHBoxLayout()
+        self.tabs = QSplitter(Qt.Orientation.Horizontal)
         self.categories_table = QTableWidget(0, 3)
         self.categories_table.setHorizontalHeaderLabels(["Category", "Status", "Order"])
         self.categories_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -1695,8 +1953,15 @@ class CatalogPage(QWidget):
         self.categories_table.itemSelectionChanged.connect(self._select_category)
         cat_panel = panel()
         cat_layout = QVBoxLayout(cat_panel)
-        cat_layout.addWidget(QLabel("CATEGORIES"))
-        cat_layout.addWidget(self.categories_table)
+        cat_header = QHBoxLayout()
+        cat_header.addWidget(QLabel("CATEGORIES"))
+        self.category_clear = button("New")
+        self.category_clear.setAccessibleName("Clear category selection")
+        self.category_clear.clicked.connect(self._clear_category_selection)
+        cat_header.addStretch(1)
+        cat_header.addWidget(self.category_clear)
+        cat_layout.addLayout(cat_header)
+        cat_layout.addWidget(self.categories_table, 1)
         cat_form = QHBoxLayout()
         self.category_name = QLineEdit()
         self.category_name.setAccessibleName("Category name")
@@ -1709,11 +1974,39 @@ class CatalogPage(QWidget):
         cat_form.addWidget(self.category_save)
         cat_form.addWidget(self.category_toggle)
         cat_layout.addLayout(cat_form)
-        tabs.addWidget(cat_panel, 2)
+        self.tabs.addWidget(cat_panel)
 
         prod_panel = panel()
         prod_layout = QVBoxLayout(prod_panel)
-        prod_layout.addWidget(QLabel("DISHES"))
+        prod_header = QHBoxLayout()
+        prod_header.addWidget(QLabel("DISHES"))
+        self.product_clear = button("New dish")
+        self.product_clear.setAccessibleName("Clear dish selection")
+        self.product_clear.clicked.connect(self._clear_product_selection)
+        prod_header.addStretch(1)
+        prod_header.addWidget(self.product_clear)
+        prod_layout.addLayout(prod_header)
+
+        search_row = QHBoxLayout()
+        self.product_search = QLineEdit()
+        self.product_search.setAccessibleName("Search dishes in catalog")
+        self.product_search.setPlaceholderText("Search dish code or name")
+        self.product_search.textChanged.connect(self._refresh_products_table)
+        self.product_filter_category = QComboBox()
+        self.product_filter_category.setAccessibleName("Filter catalog by category")
+        self.product_filter_category.currentIndexChanged.connect(self._refresh_products_table)
+        self.product_filter_state = QComboBox()
+        self.product_filter_state.setAccessibleName("Filter catalog by availability")
+        self.product_filter_state.addItem("All states", "all")
+        self.product_filter_state.addItem("Available only", "available")
+        self.product_filter_state.addItem("Unavailable only", "unavailable")
+        self.product_filter_state.addItem("Inactive only", "inactive")
+        self.product_filter_state.currentIndexChanged.connect(self._refresh_products_table)
+        search_row.addWidget(self.product_search, 2)
+        search_row.addWidget(self.product_filter_category, 1)
+        search_row.addWidget(self.product_filter_state, 1)
+        prod_layout.addLayout(search_row)
+
         self.product_table = QTableWidget(0, 5)
         self.product_table.setHorizontalHeaderLabels(["Code", "Name", "Category", "Price", "State"])
         self.product_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -1739,33 +2032,48 @@ class CatalogPage(QWidget):
         form.addRow("Selling price (₹)", self.product_price)
         form.addRow("Food type", self.food_type)
         prod_layout.addLayout(form)
-        buttons = QHBoxLayout()
+        buttons = QGridLayout()
         self.save_product = button("Create dish", accent=True)
         self.update_product = button("Save details")
         self.toggle_product = button("Activate / deactivate")
         self.availability = button("Toggle availability", positive=True)
         self.change_price = button("Change price")
-        for control in (
-            self.save_product,
-            self.update_product,
-            self.toggle_product,
-            self.availability,
-            self.change_price,
+        for idx, control in enumerate(
+            (
+                self.save_product,
+                self.update_product,
+                self.toggle_product,
+                self.availability,
+                self.change_price,
+            )
         ):
-            buttons.addWidget(control)
+            buttons.addWidget(control, idx // 3, idx % 3)
         prod_layout.addLayout(buttons)
         self.save_product.clicked.connect(self._create_product)
         self.update_product.clicked.connect(self._update_product)
         self.toggle_product.clicked.connect(self._toggle_product)
         self.availability.clicked.connect(self._toggle_availability)
         self.change_price.clicked.connect(self._change_price)
-        tabs.addWidget(prod_panel, 3)
-        layout.addLayout(tabs, 1)
+        self.tabs.addWidget(prod_panel)
+        self.tabs.setStretchFactor(0, 2)
+        self.tabs.setStretchFactor(1, 3)
+        layout.addWidget(self.tabs, 1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "tabs"):
+            self.tabs.setOrientation(
+                Qt.Orientation.Vertical if self.width() < 860 else Qt.Orientation.Horizontal
+            )
 
     def refresh(self) -> None:
         categories = self.host.call_service(category_service.list_categories, active_only=False)
         self.categories_table.setRowCount(len(categories))
+        selected_filter_cat = self.product_filter_category.currentData()
         self.product_category.clear()
+        self.product_filter_category.blockSignals(True)
+        self.product_filter_category.clear()
+        self.product_filter_category.addItem("All categories", None)
         for category in categories:
             row = categories.index(category)
             values = (
@@ -1778,11 +2086,44 @@ class CatalogPage(QWidget):
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, category.id)
                 self.categories_table.setItem(row, col, item)
+            self.product_filter_category.addItem(category.name, category.id)
             if category.is_active:
                 self.product_category.addItem(category.name, category.id)
-        products = self.host.call_service(
-            product_service.search_products, active_only=False, include_unavailable=True
+        if selected_filter_cat is not None:
+            idx = self.product_filter_category.findData(selected_filter_cat)
+            if idx >= 0:
+                self.product_filter_category.setCurrentIndex(idx)
+        self.product_filter_category.blockSignals(False)
+        self.categories_table.resizeColumnsToContents()
+        self._refresh_products_table()
+        can_manage = self.host.can_manage_catalog
+        self.category_save.setEnabled(can_manage)
+        self.category_name.setEnabled(can_manage)
+        self.category_toggle.setEnabled(can_manage and self.selected_category_id is not None)
+        self.save_product.setEnabled(can_manage)
+        self.update_product.setEnabled(can_manage and self.selected_product_id is not None)
+        self.toggle_product.setEnabled(can_manage and self.selected_product_id is not None)
+        self.change_price.setEnabled(self.host.is_owner and self.selected_product_id is not None)
+        self.availability.setEnabled(
+            self.host.can_toggle_availability and self.selected_product_id is not None
         )
+
+    def _refresh_products_table(self, *_args) -> None:
+        if not hasattr(self, "product_table"):
+            return
+        cat_filter = self.product_filter_category.currentData()
+        state_filter = self.product_filter_state.currentData()
+        products = self.host.call_service(
+            product_service.search_products,
+            query=self.product_search.text(),
+            category_id=cat_filter,
+            active_only=(state_filter in {"available", "unavailable"}),
+            include_unavailable=(state_filter != "available"),
+        )
+        if state_filter == "unavailable":
+            products = [p for p in products if p.is_active and not p.is_available]
+        elif state_filter == "inactive":
+            products = [p for p in products if not p.is_active]
         self.product_table.setRowCount(len(products))
         for row, product in enumerate(products):
             values = (
@@ -1801,17 +2142,25 @@ class CatalogPage(QWidget):
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, product.id)
                 self.product_table.setItem(row, col, item)
-        can_manage = self.host.can_manage_catalog
-        self.category_save.setEnabled(can_manage)
-        self.category_name.setEnabled(can_manage)
-        self.category_toggle.setEnabled(can_manage and self.selected_category_id is not None)
-        self.save_product.setEnabled(can_manage)
-        self.update_product.setEnabled(can_manage and self.selected_product_id is not None)
-        self.toggle_product.setEnabled(can_manage and self.selected_product_id is not None)
-        self.change_price.setEnabled(self.host.is_owner and self.selected_product_id is not None)
-        self.availability.setEnabled(
-            self.host.can_toggle_availability and self.selected_product_id is not None
-        )
+        self.product_table.resizeColumnsToContents()
+
+    def _clear_category_selection(self) -> None:
+        self.categories_table.clearSelection()
+        self.selected_category_id = None
+        self.category_name.clear()
+        self.category_save.setText("Create category")
+        self.category_toggle.setEnabled(False)
+
+    def _clear_product_selection(self) -> None:
+        self.product_table.clearSelection()
+        self.selected_product_id = None
+        self.product_name.clear()
+        self.product_tamil.clear()
+        self.product_price.setText("0.00")
+        self.update_product.setEnabled(False)
+        self.toggle_product.setEnabled(False)
+        self.change_price.setEnabled(False)
+        self.availability.setEnabled(False)
 
     def _select_category(self) -> None:
         row = self.categories_table.currentRow()
@@ -1970,8 +2319,8 @@ class UsersPage(QWidget):
             "Staff passwords are hashed; first sign-in requires a password change.",
         )
         self.setLayout(layout)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Staff code", "Name", "Role", "Status"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Staff code", "Name", "Role", "Status", "Lock"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._select)
@@ -1999,36 +2348,72 @@ class UsersPage(QWidget):
         form.addRow("Initial password", self.password)
         form.addRow("Joining date", self.joining_date)
         layout.addLayout(form)
-        actions = QHBoxLayout()
+        actions = QGridLayout()
+        self.new_user_button = button("New / clear")
         self.create = button("Create staff account", accent=True)
         self.save = button("Save name")
         self.change_role = button("Change role")
         self.toggle = button("Activate / deactivate")
-        for control in (self.create, self.save, self.change_role, self.toggle):
-            actions.addWidget(control)
+        self.reset_password_button = button("Reset password")
+        self.unlock_button = button("Unlock account")
+        for idx, control in enumerate(
+            (
+                self.new_user_button,
+                self.create,
+                self.save,
+                self.change_role,
+                self.toggle,
+                self.reset_password_button,
+                self.unlock_button,
+            )
+        ):
+            actions.addWidget(control, idx // 4, idx % 4)
         layout.addLayout(actions)
+        self.new_user_button.clicked.connect(self._clear_selection)
         self.create.clicked.connect(self._create)
         self.save.clicked.connect(self._save)
         self.change_role.clicked.connect(self._change_role)
         self.toggle.clicked.connect(self._toggle)
+        self.reset_password_button.clicked.connect(self._reset_password)
+        self.unlock_button.clicked.connect(self._unlock_user)
 
     def refresh(self) -> None:
         users = self.host.call_service(user_service.list_users)
         self.table.setRowCount(len(users))
+        now = datetime.now(UTC)
         for row, user in enumerate(users):
+            locked = (user.locked_until is not None and user.locked_until > now) or (
+                user.pin_locked_until is not None and user.pin_locked_until > now
+            )
             for col, value in enumerate(
                 (
                     user.user_code,
                     user.name,
                     user.role.name,
                     "Active" if user.is_active else "Inactive",
+                    "Locked" if locked else "OK",
                 )
             ):
                 item = QTableWidgetItem(value)
                 if col == 0:
                     item.setData(Qt.ItemDataRole.UserRole, user.id)
                 self.table.setItem(row, col, item)
+        self.table.resizeColumnsToContents()
+        self._clear_selection()
+
+    def _clear_selection(self) -> None:
+        self.table.clearSelection()
+        self.selected_user_id = None
+        self.code.clear()
+        self.name.clear()
+        self.password.clear()
+        self.code.setEnabled(self.host.is_owner)
         self.create.setEnabled(self.host.is_owner)
+        self.save.setEnabled(False)
+        self.change_role.setEnabled(False)
+        self.toggle.setEnabled(False)
+        self.reset_password_button.setEnabled(False)
+        self.unlock_button.setEnabled(False)
 
     def _select(self) -> None:
         row = self.table.currentRow()
@@ -2037,12 +2422,15 @@ class UsersPage(QWidget):
             return
         self.selected_user_id = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
         self.code.setText(self.table.item(row, 0).text())
+        self.code.setEnabled(False)
         self.name.setText(self.table.item(row, 1).text())
         self.role.setCurrentIndex(self.role.findData(self.table.item(row, 2).text()))
         self.create.setEnabled(False)
         self.save.setEnabled(self.host.is_owner)
         self.change_role.setEnabled(self.host.is_owner)
         self.toggle.setEnabled(self.host.is_owner)
+        self.reset_password_button.setEnabled(self.host.is_owner)
+        self.unlock_button.setEnabled(self.host.is_owner)
 
     def _create(self) -> None:
         if not self.password.text():
@@ -2087,6 +2475,39 @@ class UsersPage(QWidget):
         if self.host.perform(
             user_service.set_user_active, user_id=self.selected_user_id, is_active=active
         ):
+            self.host.refresh_all()
+
+    def _reset_password(self) -> None:
+        if self.selected_user_id is None:
+            return
+        prompt = SecretPrompt(
+            "Reset staff password",
+            [("temp_pw", "New temporary password"), ("confirm_pw", "Confirm temporary password")],
+            self,
+        )
+        if prompt.exec() != prompt.DialogCode.Accepted:
+            return
+        values = prompt.values()
+        if not values["temp_pw"] or values["temp_pw"] != values["confirm_pw"]:
+            self.host.show_error(ValueError("Enter matching temporary passwords."))
+            return
+        if self.host.perform(
+            user_service.reset_user_password,
+            user_id=self.selected_user_id,
+            temporary_password=values["temp_pw"],
+        ):
+            QMessageBox.information(
+                self,
+                "Password reset",
+                "Temporary password saved. Staff must change it at their next sign-in.",
+            )
+            self.host.refresh_all()
+
+    def _unlock_user(self) -> None:
+        if self.selected_user_id is None:
+            return
+        if self.host.perform(user_service.unlock_user, user_id=self.selected_user_id):
+            QMessageBox.information(self, "Account unlocked", "Login and PIN lockouts cleared.")
             self.host.refresh_all()
 
 
@@ -2162,7 +2583,7 @@ class SettingsPage(QWidget):
 
         receipt_panel = panel()
         receipt_layout = QVBoxLayout(receipt_panel)
-        receipt_layout.addWidget(QLabel("RECEIPT PREVIEW"))
+        receipt_layout.addWidget(QLabel("RECEIPT PREVIEW & RESTAURANT DETAILS"))
         self.printing_notice = QLabel(
             "On-screen receipt previews are available. Physical printing will be available "
             "in a future release; this release does not need a printer or printer driver."
@@ -2179,12 +2600,20 @@ class SettingsPage(QWidget):
         self.receipt_font = QComboBox()
         self.receipt_font.setAccessibleName("Receipt preview font")
         receipt_form.addRow("Receipt font", self.receipt_font)
+        self.restaurant_name = QLineEdit()
+        self.restaurant_name.setAccessibleName("Restaurant name on receipt preview")
+        self.restaurant_name.setMaxLength(120)
+        self.restaurant_subtitle = QLineEdit()
+        self.restaurant_subtitle.setAccessibleName("Restaurant subtitle on receipt preview")
+        self.restaurant_subtitle.setMaxLength(160)
         self.restaurant_address = QLineEdit()
         self.restaurant_address.setAccessibleName("Restaurant address on receipt preview")
         self.restaurant_address.setMaxLength(500)
         self.restaurant_phone = QLineEdit()
         self.restaurant_phone.setAccessibleName("Restaurant contact on receipt preview")
         self.restaurant_phone.setMaxLength(80)
+        receipt_form.addRow("Restaurant name", self.restaurant_name)
+        receipt_form.addRow("Subtitle", self.restaurant_subtitle)
         receipt_form.addRow("Address", self.restaurant_address)
         receipt_form.addRow("Contact", self.restaurant_phone)
         receipt_layout.addLayout(receipt_form)
@@ -2208,18 +2637,40 @@ class SettingsPage(QWidget):
         self.backup_history.setAccessibleName("Recent encrypted backup files")
         self.backup_history.setMinimumHeight(80)
         recovery_layout.addWidget(self.backup_history)
-        recovery_actions = QHBoxLayout()
+        recovery_actions = QGridLayout()
         self.create_backup_button = button("Create encrypted backup", accent=True)
+        self.verify_backup_button = button("Verify backup file")
         self.refresh_backups_button = button("Refresh backup history")
         self.restore_backup_button = button("Restore backup to a new file")
         self.create_backup_button.clicked.connect(self._create_encrypted_backup)
+        self.verify_backup_button.clicked.connect(self._verify_encrypted_backup)
         self.refresh_backups_button.clicked.connect(self._refresh_backup_history)
         self.restore_backup_button.clicked.connect(self._restore_encrypted_backup)
-        recovery_actions.addWidget(self.create_backup_button)
-        recovery_actions.addWidget(self.refresh_backups_button)
-        recovery_actions.addWidget(self.restore_backup_button)
+        recovery_actions.addWidget(self.create_backup_button, 0, 0)
+        recovery_actions.addWidget(self.verify_backup_button, 0, 1)
+        recovery_actions.addWidget(self.refresh_backups_button, 1, 0)
+        recovery_actions.addWidget(self.restore_backup_button, 1, 1)
         recovery_layout.addLayout(recovery_actions)
         layout.addWidget(recovery_panel)
+
+        db_panel = panel()
+        db_layout = QVBoxLayout(db_panel)
+        db_layout.addWidget(QLabel("DATABASE & APPLICATION INFORMATION"))
+        self.database_info_label = QLabel("Loading database details…")
+        self.database_info_label.setWordWrap(True)
+        self.database_info_label.setAccessibleName("Active database and storage information")
+        db_layout.addWidget(self.database_info_label)
+        db_actions = QHBoxLayout()
+        self.verify_chains_button = button("Verify integrity chains")
+        self.open_staff_button = button("Open staff book")
+        self.verify_chains_button.clicked.connect(self._verify_chains)
+        self.open_staff_button.clicked.connect(lambda: self.host.show_page("users"))
+        db_actions.addWidget(self.verify_chains_button)
+        db_actions.addWidget(self.open_staff_button)
+        db_actions.addStretch(1)
+        db_layout.addLayout(db_actions)
+        layout.addWidget(db_panel)
+
         self._refresh_backup_history()
         layout.addStretch(1)
 
@@ -2249,9 +2700,59 @@ class SettingsPage(QWidget):
             families.insert(0, config.font_family)
         self.receipt_font.addItems(families)
         self.receipt_font.setCurrentText(config.font_family)
+        self.restaurant_name.setText(config.restaurant_name)
+        self.restaurant_subtitle.setText(config.restaurant_subtitle)
         self.restaurant_address.setText(config.restaurant_address)
         self.restaurant_phone.setText(config.restaurant_phone)
         self._refresh_backup_history()
+        self._refresh_database_info()
+
+    def _refresh_database_info(self) -> None:
+        try:
+            info = self.host.call_service(backup_service.get_database_info)
+        except Exception as error:
+            self.database_info_label.setText(f"Could not inspect database info: {error}")
+            return
+        size_kb = info.database_size_bytes / 1024
+        chain_ok = (
+            info.integrity_status.audit_chain_ok
+            and info.integrity_status.financial_chain_ok
+        )
+        chain_text = (
+            f"Verified (audit: {info.integrity_status.audit_row_count}, "
+            f"financial: {info.integrity_status.financial_row_count})"
+            if chain_ok
+            else "Needs attention — run Audit Logs check"
+        )
+        self.database_info_label.setText(
+            f"Version: {info.app_version}  |  Schema revision: {info.alembic_revision or '—'}  |  "
+            f"SQLite: {info.integrity or '—'} ({info.journal_mode or '—'})\n"
+            f"Active database: {info.database_path} ({size_kb:.1f} KB)\n"
+            f"Backups folder: {info.backup_dir}\n"
+            f"Config / Logs: {info.config_dir}  |  {info.log_dir}\n"
+            f"Integrity chains: {chain_text}"
+        )
+
+    def _verify_chains(self) -> None:
+        try:
+            status = self.host.call_service(audit_query_service.get_integrity_status)
+        except Exception as error:
+            self.host.show_error(error)
+            return
+        self._refresh_database_info()
+        if status.audit_chain_ok and status.financial_chain_ok:
+            QMessageBox.information(
+                self,
+                "Integrity verified",
+                f"Audit chain ({status.audit_row_count} entries) and financial chain "
+                f"({status.financial_row_count} entries) passed verification.",
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "Integrity warning",
+                f"Audit chain OK: {status.audit_chain_ok} | Financial chain OK: {status.financial_chain_ok}",
+            )
 
     def _refresh_backup_history(self) -> None:
         if not hasattr(self, "backup_history"):
@@ -2283,6 +2784,8 @@ class SettingsPage(QWidget):
                 printer_name=existing.printer_name,
                 paper_width_mm=int(self.preview_width.currentData()),
                 font_family=self.receipt_font.currentText().strip() or "Segoe UI",
+                restaurant_name=self.restaurant_name.text().strip() or "THONMARABU",
+                restaurant_subtitle=self.restaurant_subtitle.text().strip(),
                 restaurant_address=self.restaurant_address.text().strip(),
                 restaurant_phone=self.restaurant_phone.text().strip(),
             )
@@ -2315,7 +2818,10 @@ class SettingsPage(QWidget):
             )
             return
         try:
-            path = backup_service.create_encrypted_backup(encryption_key=key)
+            path = self.host.call_service(
+                backup_service.create_encrypted_backup,
+                encryption_key=key,
+            )
         except Exception as error:
             self.host.show_error(error)
             return
@@ -2326,6 +2832,40 @@ class SettingsPage(QWidget):
             "Keep the encryption key separately; it cannot be recovered from this computer.",
         )
         self._refresh_backup_history()
+
+    def _verify_encrypted_backup(self) -> None:
+        item = self.backup_history.currentItem()
+        selected_path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not selected_path:
+            selected_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Choose encrypted POS backup to verify",
+                str(settings.backup_dir),
+                "Encrypted POS backups (*.tmbak)",
+            )
+        if not selected_path:
+            return
+        prompt = SecretPrompt("Verify encrypted backup", [("key", "Backup encryption key")], self)
+        if prompt.exec() != prompt.DialogCode.Accepted:
+            return
+        key = prompt.values()["key"]
+        prompt.inputs["key"].clear()
+        try:
+            result = self.host.call_service(
+                backup_service.verify_encrypted_backup,
+                backup_path=Path(selected_path),
+                encryption_key=key,
+            )
+        except Exception as error:
+            self.host.show_error(error)
+            return
+        QMessageBox.information(
+            self,
+            "Backup verified",
+            f"Backup file passed AES-GCM decryption, SQLite integrity, schema ({result.revision}), "
+            f"financial chain ({result.financial_entries} rows), and audit chain "
+            f"({result.audit_entries} rows) checks.\n\n{result.backup_path}",
+        )
 
     def _restore_encrypted_backup(self) -> None:
         backup_name, _ = QFileDialog.getOpenFileName(
@@ -2359,7 +2899,8 @@ class SettingsPage(QWidget):
         key = prompt.values()["key"]
         prompt.inputs["key"].clear()
         try:
-            result = backup_service.restore_to_new_database(
+            result = self.host.call_service(
+                backup_service.restore_to_new_database,
                 backup_path=Path(backup_name),
                 destination_path=destination,
                 encryption_key=key,

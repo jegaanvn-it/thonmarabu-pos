@@ -15,7 +15,7 @@ from app.services.catalog_errors import (
     InactiveCategoryError,
     ProductNotFoundError,
 )
-from app.services.financial_integrity_service import append_entry
+from app.services.financial_integrity_service import _timestamp_text, append_entry
 from app.services.permissions import (
     CHANGE_DISH_PRICE,
     MANAGE_CATALOG,
@@ -351,7 +351,7 @@ def change_product_price(
                 "new_price_paise": history.new_price_paise,
                 "changed_by": history.changed_by,
                 "reason": history.reason,
-                "effective_from": str(history.effective_from),
+                "effective_from": _timestamp_text(history.effective_from),
             },
             now=current,
         )

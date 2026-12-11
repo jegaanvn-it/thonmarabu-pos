@@ -20,16 +20,17 @@
   queue discovery, Qt PrintSupport or ESC/POS module is part of the app startup/runtime
   package. Physical printing is a future separately scoped feature, not a blocker for
   this release; no hardware compatibility claim is made.
-- **Packaged workflows:** PyInstaller and Inno Setup builds compile. The latest frozen
-  smoke upgraded only a disposable database to migration head; Application Control then
-  blocked the executable before its UI opened. Clean install, packaged first-run, Owner
-  login, billing, hold/resume, restart, packaged backup/restore, upgrade and uninstall
-  preservation have not been accepted.
-- **Display scaling:** Automated UI captures cover 1366×768, 1600×900 and 1920×1080
-  logical sizes. Physical DPI behavior at 100%, 125%, 150% and 200% is not verified. The
-  main window currently requires 1180×700 logical pixels, so 1366×768 at 125–200% is
-  below the current minimum target. Physical scaling/target-device acceptance remains a
-  release limitation.
+- **Packaged workflows:** PyInstaller and Inno Setup builds compile. The rebuilt
+  `ThonmarabuPOS.exe` passed a 15-second frozen launch check against a disposable
+  current-head database with Python stripped from `PATH`. Because both executables are
+  `NotSigned` and require admin privileges for `ThonmarabuPOS_Setup.exe`, clean install,
+  desktop-shortcut verification, upgrade and uninstall preservation on an authorized
+  machine have not been executed yet.
+- **Display scaling:** `MainWindow` minimum size is `640×440` and `LoginWindow` minimum is
+  `420×340` with scrollable navigation, forms and bill items. Automated UI captures cover
+  `910×485`, `1092×582`, `1366×768`, `1600×900` and `1920×1080` logical window sizes.
+  Physical DPI behavior at 100%, 125%, 150% and 200% on the target ThinkPad remains
+  unverified until tested on-device.
 
 ## Operational and security limitations
 

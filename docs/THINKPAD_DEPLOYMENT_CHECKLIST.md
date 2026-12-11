@@ -1,67 +1,55 @@
-# ThinkPad deployment checklist
+# ThinkPad deployment and hardware acceptance checklist
 
-Use this checklist on the actual ThinkPad before loading shop data.
+Use this checklist on the actual shop ThinkPad before loading live business data.
+No item below is marked verified until executed directly on the target ThinkPad.
 
-## Operating system and install
+## 1. Hardware and storage baseline
 
-- [ ] Record the exact Windows edition, version, build and architecture. The pinned Qt
-  6.12 runtime supports 64-bit Windows 10 1809+ and Windows 11.
-- [ ] If this is Windows 10, confirm it is 22H2 and actively enrolled in a valid ESU
-  program. General support ended on 14 October 2025. ESU requires Windows 10 22H2 and
-  enrollment; verify the device's actual status with its administrator.
-- [ ] Do not install Windows 11 on this i5-4300U ThinkPad by bypassing hardware
-  requirements. Check the exact processor and PC against Microsoft's supported list.
-- [ ] Use a release signed/approved by the organization's Application Control policy.
-  The unsigned setup was blocked on the build host; do not bypass or weaken the policy.
-  Keep application files in Program Files and leave the database in the user profile.
-- [ ] Confirm the current policy permits the approved POS signer and required application files.
-- [ ] Check that `%LOCALAPPDATA%\ThonmarabuPOS\` has sufficient free space and is
-  writable by the POS user.
+- [ ] **Processor (Intel Core i5-4300U):** Confirm exact CPU model in System Information (`msinfo32`). Verify responsive UI navigation, bill calculations, receipt preview rendering, and Argon2id login/backup speed (no unacceptable lag).
+- [ ] **Memory (8 GB RAM):** Confirm installed/usable RAM (`8 GB`) and verify smooth operation during POS billing, reporting, and encrypted backup/restore with normal background Windows services running.
+- [ ] **Storage (SSD):** Confirm SSD health and sufficient free space for Program Files (`~150 MB`), SQLite database (`%LOCALAPPDATA%\ThonmarabuPOS\data\`), logs, and encrypted `.tmbak` backups.
+- [ ] **Graphics (Intel integrated graphics):** Confirm Intel HD Graphics driver is installed and stable (no rendering artifacts, blank windows, or Qt widget glitches during page transitions or receipt previews).
+- [ ] **Display & Touchscreen (1366×768):** Confirm native `1366×768` resolution and test finger-touch tapping on dish tiles, `+`/`-` quantity buttons, navigation rail, date pickers, dialogs, and scroll areas.
+
+## 2. Operating system, security, and ESU eligibility
+
+- [ ] Record the exact Windows edition, version, build, and architecture (`64-bit` required; Qt 6.12 supports 64-bit Windows 10 1809+ and Windows 11).
+- [ ] **Windows 10 22H2 ESU eligibility:** Windows 10 general support ended on 14 October 2025. If running Windows 10, confirm it is version **22H2** and verify active **Extended Security Updates (ESU)** enrollment and current security patches with the device administrator (do not infer ESU from OS version alone).
+- [ ] **No Windows 11 bypass:** The Intel Core i5-4300U is not on Microsoft's supported Windows 11 Intel processor list; do not deploy Windows 11 via hardware-requirement bypass.
+- [ ] **Application Control / Signing approval:** Confirm the organization's security administrator has approved a compliant code-signing identity (Enterprise signing level if required by WDAC) or explicit allow rule covering `ThonmarabuPOS.exe`, bundled `.dll`/`.pyd` files, `ThonmarabuPOS_Setup.exe`, and Inno Setup's extracted setup loader (`is-*.tmp`). Do not weaken or disable Application Control.
+- [ ] Confirm `%LOCALAPPDATA%\ThonmarabuPOS\` is writable by the POS Windows account without admin prompts during daily operation.
 
 References: [Qt 6.12 Windows support](https://doc.qt.io/qt-6.12/windows.html),
-[Microsoft Windows 10 ESU requirements](https://learn.microsoft.com/en-us/windows/whats-new/extended-security-updates),
+[Microsoft Windows 10 ESU requirements](https://learn.microsoft.com/en-us/windows/whats-new/enable-extended-security-updates),
 [Microsoft Windows 10 lifecycle](https://learn.microsoft.com/en-us/windows/release-health/release-information),
 [Microsoft supported Intel processors for Windows 11](https://learn.microsoft.com/en-us/windows-hardware/design/minimum/supported/windows-11-supported-intel-processors).
 
-## Display and cashier workflow
+## 3. Display scaling and responsiveness
 
-- [ ] Record the display resolution, Windows scaling percentage and usable work area.
-- [ ] Confirm the usable logical work area is at least 1180×700 for this build. The UI
-  test captures 1366×768, 1600×900 and 1920×1080 logical sizes; they are not physical
-  DPI/scaling acceptance tests.
-- [ ] If using 125%, 150% or 200% scaling, test the actual device and every screen/dialog.
-  Do not deploy if essential controls are clipped or inaccessible. A 1366×768 display at
-  125–200% does not meet the current minimum geometry target.
-- [ ] Check touch targets, text contrast, focus order, and long product names.
-- [ ] Complete a practice counter and takeaway sale with discount, split payment,
-  cash change and a receipt preview.
-- [ ] Verify refund, void request/approval, report totals and CSV export against the
-  practice transactions.
-- [ ] Check restart persistence with a held bill and an open shift, then close the shift
-  and business day and compare cash figures.
+Current `MainWindow` minimum is **640×440** logical pixels (`LoginWindow` minimum is **420×340**) with scrollable navigation, forms, splitters, and draft bill lists. Offscreen tests verified `910×485`, `1092×582`, `1366×768`, `1600×900`, and `1920×1080`, which do not replace on-device DPI testing:
 
-## Receipt printing
+- [ ] Record the active Windows scaling percentage (**100%**, **125%**, **150%**, or **200%**) and usable logical work area above the taskbar.
+- [ ] Verify every screen (`Overview`, `Point of sale`, `Held bills`, `Dish book`, `Shifts`, `Sales history`, `Reports`, `Staff`, `Audit logs`, `Settings`) and dialogs (Payment split, Discount, Approval PIN, Receipt preview, Backup/Restore) at the chosen scaling with zero clipped buttons or unreadable text.
+- [ ] Confirm touch targets, text contrast, keyboard navigation (`Tab`, `Ctrl+1/2/3`, `Ctrl+F`, `F9`), and long Tamil/English dish names render cleanly.
 
-Physical printing is deferred for this release. No printer, driver, test page or cash
-drawer is required. Confirm the on-screen draft and sales receipt previews are readable;
-the product labels remain `DRAFT — NOT A TAX INVOICE` and
-`SALES RECEIPT — NOT A TAX INVOICE`. Revisit physical printer setup only with a future
-release that explicitly restores printing support.
+## 4. Installer, end-to-end cashier workflow, and persistence
 
-## Data safety and recovery
+Run first using a disposable practice database before shop operation:
 
-- [ ] Create an encrypted backup and store its key separately.
-- [ ] Restore to a new disposable database and verify the Owner can log in.
-- [ ] Confirm a bad key or existing destination is rejected without replacing data.
-- [ ] Confirm an unversioned database remains untouched and the app explains the choice.
-- [ ] Before each software upgrade, close POS, create an encrypted backup, and test
-  using a disposable copy first.
-- [ ] Verify uninstall preserves the entire `%LOCALAPPDATA%\ThonmarabuPOS\` folder.
+- [ ] Verify SHA-256 hashes of `ThonmarabuPOS_Setup.exe` and installed `ThonmarabuPOS.exe` before testing.
+- [ ] Run an authorized clean install via `ThonmarabuPOS_Setup.exe`, confirm **Desktop shortcut** and **Start Menu** entry are created, and launch the app from the shortcut.
+- [ ] Complete **First launch → Start with a fresh database → Owner setup → Save & confirm recovery key → First-login password change → Create second Owner, In-charge, and Cashier accounts**.
+- [ ] Verify **Dish book** (categories, items, search/filter, availability, Owner price change) and **Shifts** (open business day, open shift).
+- [ ] Complete **Counter & Takeaway sales** with item edits, discount + higher-role PIN approval, hold/resume, split payment (Cash + UPI/Card), cash change, and **on-screen receipt preview** (`DRAFT — NOT A TAX INVOICE` / `SALES RECEIPT — NOT A TAX INVOICE`).
+- [ ] Verify **Sales history** search & bill detail inspection, **Refunds & Voids** (Cashier request → Manager/Owner approve/reject + partial refund), **Reports** (all 3 tabs + CSV export), and **Audit logs** + integrity chain check.
+- [ ] Close the app, restart Windows or relaunch from the desktop shortcut, confirm full persistence, then close all shifts and the business day.
+- [ ] Create an **encrypted backup** (`.tmbak`), verify it with **Verify backup file**, restore to a new disposable `.db` file, confirm bad key/existing destination rejection, and verify uninstall/upgrade preserves `%LOCALAPPDATA%\ThonmarabuPOS\`.
 
-The installer and uninstall checks must use a disposable profile before this step is
-accepted. The current host blocked the unsigned install loader, so this remains pending.
+## 5. Receipt printing status
 
-## Approval record
+Physical thermal printing, USB printer drivers, and ESC/POS cutter commands are deferred for this release. No printer hardware is required; verify only that on-screen draft and sales receipt previews are crisp and legible.
 
-- [ ] Owner signs off on this device, OS, display, backup restore,
-  and a complete practice shift before shop operation.
+## 6. Sign-off
+
+- [ ] Security / IT Administrator approves Application Control signing or allow rule.
+- [ ] Owner verifies hardware, Windows/ESU status, scaling, backup restore, and a complete practice shift prior to live counter use.

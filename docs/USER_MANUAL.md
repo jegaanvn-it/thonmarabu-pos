@@ -24,7 +24,8 @@ live database while the POS is open.
 
 ## Prepare the menu
 
-An Owner creates categories and dishes in **Dish book**. Set the dish name, category,
+An Owner creates categories and dishes in **Dish book**. Use the search box, category
+filter and availability/state filter to find dishes quickly. Set the dish name, category,
 selling price and availability. Dish codes are generated and cannot be changed. A price
 change requires a reason and creates a price history record. Deactivate a category or
 dish to hide it from normal selection; do not try to delete historical menu records.
@@ -74,25 +75,35 @@ Prices are final customer-facing prices. The total is subtotal minus authorized 
 There is no GST, tax, HSN/SAC or tax-inclusive/exclusive calculation. Completed output is
 labelled `SALES RECEIPT — NOT A TAX INVOICE`.
 
-## Refunds and void requests
+## Sales history, refunds and void requests
 
-In **Sales & reports**, select a completed sale:
+Open **Sales history** to search finalized transactions by receipt number, token, cashier,
+payment method or reference, and inspect the full bill breakdown (items, payments, refunds
+and void history).
+
+From **Sales history** or **Reports**, select a completed sale:
 
 - **Record refund** records a partial/full payout with a reason and payment method. It is
   assigned to the current open shift on the active business day.
 - **Request void** submits a reasoned cancellation request. An authorized Owner/In-charge
-  reviews it in **Approve / reject void**. Approval records a full reversal against the
-  approver's open shift; the original sale remains in history.
+  reviews it in **Reports → Refunds & Voids** via **Approve / reject void**. Approval
+  records a full reversal against the approver's open shift; the original sale remains in
+  history.
 
 Refund and void operations are permanent records. Review the selected reference and
 amount before confirming. They do not trigger actual bank, UPI or card-terminal actions.
 
-## Reports and receipt previews
+## Reports, audit logs and receipt previews
 
-Open **Sales & reports**, set the date range and select **Refresh report**. Report dates
-follow the invoice timestamp in India time. The summary separates gross subtotal,
-discounts, completed sales after discount, refunds, payment methods and cashier/shift
-totals. **Export CSV** saves the displayed report data to a file you choose.
+Open **Reports**, set the date range and select **Refresh report**. Report dates follow the
+invoice timestamp in India time. The summary separates gross subtotal, discounts,
+completed sales after discount, refunds, payment methods and voids, with tabs for
+**Sales & Items**, **Cashier & Shifts**, and **Refunds & Voids**. **Export CSV** saves
+the displayed report data to a file you choose.
+
+Authorized Owners and In-charge users can open **Audit logs** to filter user, catalog,
+shift, billing, refund, void and backup events and verify both the audit and financial
+integrity chains.
 
 Use **Preview draft receipt** for a draft, or select a completed sale and choose
 **Preview sales receipt**. This release shows an English receipt preview on screen. It
@@ -100,12 +111,16 @@ does not send jobs to Windows or require a printer connection/driver. Physical r
 printing is planned for a future release. Existing receipt data and print-history records
 are retained; previews do not create physical-print or reprint records.
 
-## Backup and restore
+## Settings, backup and restore
 
-In **Settings**, choose **Create encrypted backup**. Enter and confirm a strong key,
+In **Settings**, Owners can configure role discount limits, line quantity limits, approval
+PINs, restaurant name/subtitle/address/contact for receipt previews, inspect active
+database/storage information, and run **Verify integrity chains**.
+
+To back up data, choose **Create encrypted backup**. Enter and confirm a strong key,
 then copy the `.tmbak` file to separate protected storage. Keep the key separately; the
-POS cannot recover it. The backup requires the current schema and a valid financial
-integrity chain.
+POS cannot recover it. Use **Verify backup file** to test a `.tmbak` file without
+restoring it. The backup requires the current schema and a valid financial integrity chain.
 
 Practice restoring to a new disposable file before depending on a backup. Restore uses
 the Owner account contained in that backup. Do not restore over an existing or active

@@ -255,3 +255,71 @@ def set_user_active(
     except Exception:
         session.rollback()
         raise
+
+
+@require_permission(MANAGE_USERS)
+def reset_user_password(
+    session: Session,
+    *,
+    actor: models.User,
+    user_id: int,
+    temporary_password: str,
+) -> None:
+    """Reset a staff account's password to a temporary password and require change on login."""
+    password_hash = hash_password(temporary_password)
+    begin_immediate(session)
+    try:
+        owner = _load_actor(session, actor)
+        target = _target_user(session, user_id)
+        if target.id == owner.id:
+            raise ValueError("Use password change to update your own signed-in Owner password.")
+        target.password_hash = password_hash
+        target.must_change_password = True
+        target.failed_attempts = 0
+        target.locked_until = None
+        audit_service.log(
+            session,
+            user_id=owner.id,
+            action="user_password_reset",
+            entity="users",
+            entity_id=target.user_code,
+            new_value={"must_change_password": True},
+            reason="Owner reset staff temporary password",
+            now=_now(),
+        )
+        session.commit()
+        revoke_user_sessions(target.id)
+    except Exception:
+        session.rollback()
+        raise
+
+
+@require_permission(MANAGE_USERS)
+def unlock_user(
+    session: Session,
+    *,
+    actor: models.User,
+    user_id: int,
+) -> None:
+    """Clear failed login and approval PIN lockouts for a staff account."""
+    begin_immediate(session)
+    try:
+        owner = _load_actor(session, actor)
+        target = _target_user(session, user_id)
+        target.failed_attempts = 0
+        target.locked_until = None
+        target.pin_failed_attempts = 0
+        target.pin_locked_until = None
+        audit_service.log(
+            session,
+            user_id=owner.id,
+            action="user_unlocked",
+            entity="users",
+            entity_id=target.user_code,
+            reason="Owner cleared account lockout",
+            now=_now(),
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise

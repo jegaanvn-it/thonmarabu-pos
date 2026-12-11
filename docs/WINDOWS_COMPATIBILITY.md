@@ -39,28 +39,26 @@ through a hardware-requirement bypass.
 
 ## Display, scaling and input
 
-The UI smoke test resizes all eight main pages and captures them at **1366×768,
-1600×900, and 1920×1080 logical window coordinates**. It checks named controls,
-keyboard navigation, minimum touch-target heights, and color contrast. It is an
-offscreen software test, not a physical-display test.
+The UI smoke test resizes all ten main pages and captures them at **1366×768, 1600×900,
+and 1920×1080 logical window coordinates**, and also verifies smaller scaled geometries
+(**910×485** and **1092×582** on `MainWindow`; **683×364** on `LoginWindow`). It checks
+named controls, keyboard navigation, minimum touch-target heights, and color contrast. It
+is an offscreen software test, not a physical-display test.
 
-Current main-window client minimum is **1180×700 logical pixels**. Approximate physical
-work-area sizes needed to retain that client area are:
+Current `MainWindow` minimum is **640×440 logical pixels** (`LoginWindow` minimum is
+**420×340**), with scrollable navigation rail, forms, and draft line lists so smaller
+logical work areas under 125%–200% Windows scaling remain reachable:
 
-| Windows scaling | Approximate minimum physical work area |
-|---:|---:|
-| 100% | 1180×700 |
-| 125% | 1475×875 |
-| 150% | 1770×1050 |
-| 200% | 2360×1400 |
+| Windows scaling on 1366×768 | Approximate logical area | Fits minimum client size |
+|---:|---:|---|
+| 100% | ~1366×728 | Yes (≥ 640×440) |
+| 125% | ~1092×614 | Yes (≥ 640×440) |
+| 150% | ~910×512 | Yes (≥ 640×440) |
+| 200% | ~683×384 | `LoginWindow` fits (420×340); `MainWindow` 440 px height is tight at 200% |
 
-Window chrome/taskbar and display configuration need additional space. Therefore a
-1366×768 panel is only within the current geometry target at 100%; the listed test
-resolutions do not prove that every resolution works at every scaling percentage.
-**100%, 125%, 150%, and 200% physical DPI behavior and touch hardware have not been
-verified.** A configuration whose usable logical area is below 1180×700 is not accepted
-for this build. Confirm the actual ThinkPad at its chosen scale and do not deploy if any
-essential screen, dialog, or action is clipped.
+**100%, 125%, 150%, and 200% physical DPI behavior and touch hardware on the target
+ThinkPad have not been verified.** Confirm the actual ThinkPad at its chosen scale and do
+not deploy if any essential screen, dialog, or action is clipped.
 
 ## Package status
 

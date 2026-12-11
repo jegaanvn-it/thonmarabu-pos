@@ -33,6 +33,8 @@ def receipt_html(
     *,
     paper_width_mm: int,
     font_family: str,
+    restaurant_name: str = "THONMARABU",
+    restaurant_subtitle: str = "SUVIGAARA UNAVAGAM",
     restaurant_address: str = "",
     restaurant_phone: str = "",
 ) -> str:
@@ -118,7 +120,7 @@ body {{ font-family: '{escaped_font}', 'Segoe UI', sans-serif; color: #191815;
 .footer {{ text-align: center; margin-top: 9px; font-size: 8pt; }}
 .payments {{ border-top: 1px dashed #191815; margin-top: 5px; padding-top: 4px; font-size: 8pt; }}
 </style></head><body>
-<header class="brand"><h1>THONMARABU</h1><div class="subtitle">SUVIGAARA UNAVAGAM</div></header>
+<header class="brand"><h1>{_html(restaurant_name.strip() or 'THONMARABU')}</h1>{f'<div class="subtitle">{_html(restaurant_subtitle.strip())}</div>' if restaurant_subtitle.strip() else ''}</header>
 {address}{phone}
 <div class="warning">{_html(receipt.document_label)}</div>{reprint}
 <div class="meta"><b>{reference_label}:</b> {_html(receipt.bill_reference)}</div>

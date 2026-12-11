@@ -201,17 +201,46 @@ def list_sales(
     actor: models.User,
     start_date: date,
     end_date: date,
+    search: str | None = None,
 ) -> list[models.Invoice]:
     current_actor = _current_actor(session, actor.id)
     start, end = _utc_bounds(start_date, end_date)
     statement = (
         select(models.Invoice)
-        .options(joinedload(models.Invoice.creator), joinedload(models.Invoice.finalizer))
+        .options(
+            joinedload(models.Invoice.creator),
+            joinedload(models.Invoice.finalizer),
+            joinedload(models.Invoice.payments),
+            joinedload(models.Invoice.refunds),
+        )
         .where(models.Invoice.finalized_at >= start, models.Invoice.finalized_at < end)
     )
     if not has_permission(current_actor, VIEW_SALES_REPORTS):
         statement = statement.where(models.Invoice.finalized_by_user_id == current_actor.id)
-    return list(session.scalars(statement.order_by(models.Invoice.finalized_at.desc())).all())
+    invoices = list(
+        session.scalars(statement.order_by(models.Invoice.finalized_at.desc())).unique().all()
+    )
+    query = search.strip().casefold() if isinstance(search, str) else ""
+    if not query:
+        return invoices
+    filtered: list[models.Invoice] = []
+    for invoice in invoices:
+        methods = " ".join(payment.method for payment in invoice.payments)
+        references = " ".join(payment.reference or "" for payment in invoice.payments)
+        haystack = " ".join(
+            (
+                invoice.invoice_number,
+                str(invoice.daily_token),
+                invoice.bill_type,
+                invoice.finalizer.name,
+                invoice.finalizer.user_code,
+                methods,
+                references,
+            )
+        ).casefold()
+        if query in haystack:
+            filtered.append(invoice)
+    return filtered
 
 
 @require_permission(VIEW_OWN_SHIFT_SUMMARY)
@@ -226,6 +255,127 @@ def get_invoice(session: Session, *, actor: models.User, invoice_id: int) -> mod
     ):
         raise AuthorizationError("this completed sale is outside your report access")
     return invoice
+
+
+@require_permission(VIEW_OWN_SHIFT_SUMMARY)
+def get_invoice_details(session: Session, *, actor: models.User, invoice_id: int) -> dict:
+    """Return full transaction breakdown (items, payments, refunds, void status) for an invoice."""
+    current_actor = _current_actor(session, actor.id)
+    invoice = session.scalar(
+        select(models.Invoice)
+        .options(
+            joinedload(models.Invoice.creator),
+            joinedload(models.Invoice.finalizer),
+            joinedload(models.Invoice.items),
+            joinedload(models.Invoice.payments),
+            joinedload(models.Invoice.refunds),
+        )
+        .where(models.Invoice.id == invoice_id)
+    )
+    if invoice is None:
+        raise LookupError(f"completed sale {invoice_id} was not found")
+    if (
+        not has_permission(current_actor, VIEW_SALES_REPORTS)
+        and invoice.finalized_by_user_id != current_actor.id
+    ):
+        raise AuthorizationError("this completed sale is outside your report access")
+
+    cancellations = session.scalars(
+        select(models.CancellationRequest)
+        .where(models.CancellationRequest.invoice_id == invoice.id)
+        .order_by(models.CancellationRequest.created_at)
+    ).all()
+    user_ids = {
+        *(refund.created_by_user_id for refund in invoice.refunds),
+        *(req.requested_by_user_id for req in cancellations),
+        *(req.decided_by_user_id for req in cancellations if req.decided_by_user_id is not None),
+    }
+    user_names: dict[int, str] = {}
+    if user_ids:
+        for user in session.scalars(select(models.User).where(models.User.id.in_(user_ids))).all():
+            user_names[user.id] = user.name
+
+    refunded_total = sum(refund.amount_paise for refund in invoice.refunds)
+    is_voided = any(req.status == "approved" for req in cancellations)
+    return {
+        "invoice": invoice,
+        "creator_name": invoice.creator.name,
+        "finalizer_name": invoice.finalizer.name,
+        "items": list(invoice.items),
+        "payments": list(invoice.payments),
+        "refunds": [
+            {
+                "id": refund.id,
+                "amount_paise": refund.amount_paise,
+                "method": refund.method,
+                "reference": refund.reference,
+                "reason": refund.reason,
+                "actor_name": user_names.get(refund.created_by_user_id, "Staff"),
+                "created_at": refund.created_at,
+            }
+            for refund in sorted(invoice.refunds, key=lambda entry: entry.created_at)
+        ],
+        "cancellations": [
+            {
+                "id": req.id,
+                "status": req.status,
+                "reason": req.reason,
+                "requested_by": user_names.get(req.requested_by_user_id, "Staff"),
+                "decided_by": (
+                    user_names.get(req.decided_by_user_id, "Staff")
+                    if req.decided_by_user_id is not None
+                    else None
+                ),
+                "created_at": req.created_at,
+                "decided_at": req.decided_at,
+            }
+            for req in cancellations
+        ],
+        "refunded_total_paise": refunded_total,
+        "remaining_refundable_paise": max(0, invoice.final_total_paise - refunded_total),
+        "is_voided": is_voided,
+    }
+
+
+@require_permission(VIEW_OWN_SHIFT_SUMMARY)
+def list_refunds(
+    session: Session,
+    *,
+    actor: models.User,
+    start_date: date,
+    end_date: date,
+) -> list[dict]:
+    """Return recorded refunds in the IST date range permitted for the caller."""
+    current_actor = _current_actor(session, actor.id)
+    start, end = _utc_bounds(start_date, end_date)
+    statement = (
+        select(models.Refund)
+        .options(joinedload(models.Refund.invoice))
+        .where(models.Refund.created_at >= start, models.Refund.created_at < end)
+    )
+    if not has_permission(current_actor, VIEW_SALES_REPORTS):
+        own_shift_ids = select(models.Shift.id).where(models.Shift.user_id == current_actor.id)
+        statement = statement.where(models.Refund.shift_id.in_(own_shift_ids))
+    refunds = list(session.scalars(statement.order_by(models.Refund.created_at.desc())).all())
+    actor_ids = {refund.created_by_user_id for refund in refunds}
+    actor_names: dict[int, str] = {}
+    if actor_ids:
+        for user in session.scalars(select(models.User).where(models.User.id.in_(actor_ids))).all():
+            actor_names[user.id] = user.name
+    return [
+        {
+            "id": refund.id,
+            "invoice_id": refund.invoice_id,
+            "invoice_number": refund.invoice.invoice_number,
+            "amount_paise": refund.amount_paise,
+            "method": refund.method,
+            "reference": refund.reference,
+            "reason": refund.reason,
+            "actor_name": actor_names.get(refund.created_by_user_id, "Staff"),
+            "created_at": refund.created_at,
+        }
+        for refund in refunds
+    ]
 
 
 def list_cancellation_requests(

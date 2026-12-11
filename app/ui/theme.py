@@ -69,6 +69,13 @@ def apply_theme(app: QApplication) -> None:
             border-bottom: 1px solid {LINE}; padding: 7px; font-weight: 700; }}
         QScrollBar:vertical {{ width: 12px; background: {WOOD}; }}
         QScrollBar::handle:vertical {{ background: {LINE}; min-height: 24px; border-radius: 5px; }}
+        QScrollArea {{ border: 0; background: transparent; }}
+        QSplitter::handle {{ background: {LINE}; }}
+        QTabWidget::pane {{ border: 1px solid {LINE}; background: {WOOD}; border-radius: 5px; }}
+        QTabBar::tab {{ background: {RAISED}; color: {MUTED}; border: 1px solid {LINE};
+            padding: 8px 14px; margin-right: 3px; border-top-left-radius: 4px;
+            border-top-right-radius: 4px; font-weight: 600; }}
+        QTabBar::tab:selected {{ background: {WOOD}; color: {BRASS}; border-bottom-color: {WOOD}; }}
         QToolTip {{ color: {PARCHMENT}; background: {WOOD}; border: 1px solid {BRASS}; }}
         QCheckBox::indicator {{ width: 20px; height: 20px; }}
         *:focus {{ outline: none; }}

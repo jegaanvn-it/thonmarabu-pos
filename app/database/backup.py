@@ -37,6 +37,14 @@ class RestoreResult:
     safety_backup_path: Path | None
 
 
+@dataclass(frozen=True)
+class BackupVerificationResult:
+    backup_path: Path
+    revision: str
+    financial_entries: int
+    audit_entries: int
+
+
 def _derive_backup_key(secret: str, salt: bytes) -> bytes:
     if not isinstance(secret, str) or len(secret) < _MIN_KEY_LENGTH:
         raise ValueError(f"Backup encryption key must be at least {_MIN_KEY_LENGTH} characters.")
@@ -119,7 +127,7 @@ def _connection_from_snapshot(snapshot: bytes) -> sqlite3.Connection:
     return connection
 
 
-def _assert_current_schema(connection: sqlite3.Connection) -> None:
+def _assert_current_schema(connection: sqlite3.Connection) -> str:
     objects = {
         row[0]
         for row in connection.execute(
@@ -146,6 +154,7 @@ def _assert_current_schema(connection: sqlite3.Connection) -> None:
         raise InvalidBackupError(
             f"Backup revision {revisions[0]} is unsupported by this build; it was not restored."
         )
+    return str(revisions[0])
 
 
 def _verify_financial_chain(connection: sqlite3.Connection) -> None:
@@ -270,6 +279,58 @@ def restore_database(
             if target is not None:
                 target.close()
         return RestoreResult(destination_path, safety_backup)
+    finally:
+        memory.close()
+
+
+def verify_backup(*, backup_path: Path, encryption_key: str) -> BackupVerificationResult:
+    """Decrypt and verify SQLite, Alembic, financial-chain, and audit-chain integrity."""
+    resolved = backup_path.expanduser().resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"backup not found: {resolved}")
+    snapshot = _decrypt_snapshot(resolved, encryption_key)
+    memory = _connection_from_snapshot(snapshot)
+    try:
+        revision = _assert_current_schema(memory)
+        _verify_financial_chain(memory)
+        financial_count = int(
+            memory.execute("SELECT COUNT(*) FROM financial_chain").fetchone()[0]
+        )
+        audit_table = memory.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_logs'"
+        ).fetchone()
+        audit_count = 0
+        if audit_table is not None:
+            probe = sqlite3.connect(":memory:", timeout=30)
+            try:
+                probe.deserialize(memory.serialize())
+                configure_sqlite(probe)
+                engine = create_engine("sqlite+pysqlite://", creator=lambda: probe)
+                try:
+                    from app.services import audit_service
+
+                    with Session(engine) as session:
+                        audit_failure = audit_service.verify_chain(session)
+                    if audit_failure is not None:
+                        raise InvalidBackupError(
+                            f"Backup audit integrity failed at row {audit_failure.id}."
+                        )
+                    audit_count = int(
+                        memory.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
+                    )
+                finally:
+                    engine.dispose()
+            finally:
+                try:
+                    probe.close()
+                except sqlite3.ProgrammingError:
+                    pass
+        return BackupVerificationResult(
+            backup_path=resolved,
+            revision=revision,
+            financial_entries=financial_count,
+            audit_entries=audit_count,
+        )
     finally:
         memory.close()
 

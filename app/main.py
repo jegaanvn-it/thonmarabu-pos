@@ -254,7 +254,14 @@ def main() -> None:
     def open_main(auth_session) -> None:
         window = MainWindow(auth_session, session_factory=session_factory)
         windows.append(window)
-        window.closed.connect(login.show)
+
+        def on_closed() -> None:
+            if window in windows:
+                windows.remove(window)
+            login.reset_for_logout()
+            login.show()
+
+        window.closed.connect(on_closed)
         window.show()
         login.hide()
 

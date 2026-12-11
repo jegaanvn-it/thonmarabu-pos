@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -15,14 +17,38 @@ from PySide6.QtWidgets import (
 from app.ui.components import heading
 
 
+def fit_dialog_to_screen(
+    dialog: QDialog, preferred_width: int, preferred_height: int | None = None
+) -> None:
+    """Cap dialog dimensions so it stays usable under 125%-200% Windows scaling."""
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is None:
+        if preferred_height is not None:
+            dialog.resize(preferred_width, preferred_height)
+        else:
+            dialog.setMinimumWidth(preferred_width)
+        return
+    available = screen.availableGeometry()
+    max_width = max(320, available.width() - 32)
+    max_height = max(260, available.height() - 32)
+    dialog.setMinimumWidth(min(preferred_width, max_width))
+    if preferred_height is not None:
+        dialog.resize(min(preferred_width, max_width), min(preferred_height, max_height))
+
+
 class SecretPrompt(QDialog):
     def __init__(self, title: str, fields: list[tuple[str, str]], parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setMinimumWidth(430)
+        fit_dialog_to_screen(self, 430)
         self.inputs: dict[str, QLineEdit] = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(heading(title, "Secure confirmation"))
         form = QFormLayout()
         for key, label in fields:
@@ -34,12 +60,14 @@ class SecretPrompt(QDialog):
             self.inputs[key] = entry
             form.addRow(label, entry)
         layout.addLayout(form)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
 
     def values(self) -> dict[str, str]:
         return {key: entry.text() for key, entry in self.inputs.items()}
@@ -49,9 +77,9 @@ class ReasonPrompt(QDialog):
     def __init__(self, title: str, label: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setMinimumWidth(440)
+        fit_dialog_to_screen(self, 440)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.addWidget(heading(title, "Reason required"))
         self.editor = QPlainTextEdit()
         self.editor.setAccessibleName(label)
@@ -79,9 +107,14 @@ class PasswordChangeDialog(QDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle("Change your password")
-        self.setMinimumWidth(440)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
+        fit_dialog_to_screen(self, 440)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(heading("Choose a new password", "First sign-in"))
         info = QLabel("This account must change its temporary password before continuing.")
         info.setWordWrap(True)
@@ -100,12 +133,14 @@ class PasswordChangeDialog(QDialog):
         form.addRow("New password", self.new)
         form.addRow("Confirm password", self.confirm)
         layout.addLayout(form)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
         )
         buttons.accepted.connect(self._accept_if_matching)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
 
     def _accept_if_matching(self) -> None:
         if not self.current.text() or not self.new.text():

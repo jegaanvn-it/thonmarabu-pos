@@ -32,10 +32,13 @@ def qt_app():
 
 
 @pytest.fixture
-def owner_window(tmp_path, qt_app):
+def owner_window(tmp_path, qt_app, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    db_file = tmp_path / "ui.db"
+    monkeypatch.setenv("THONMARABU_DATABASE_PATH", str(db_file))
     engine = configure_sqlite_engine(
         create_engine(
-            f"sqlite+pysqlite:///{(tmp_path / 'ui.db').as_posix()}",
+            f"sqlite+pysqlite:///{db_file.as_posix()}",
             poolclass=NullPool,
         )
     )
@@ -96,9 +99,14 @@ def test_first_run_login_exposes_owner_setup_without_default_credentials(tmp_pat
     assert login.setup_code.text() == ""
     assert login.setup_password.accessibleName() == "Owner password"
     assert login.setup_password.echoMode().name == "Password"
-    login.resize(1366, 768)
+    login.resize(683, 364)
     login.show()
     qt_app.processEvents()
+    assert login.width() == 683 and login.height() == 364
+    assert not login.identity_panel.isVisible()
+    login.resize(1366, 768)
+    qt_app.processEvents()
+    assert login.identity_panel.isVisible()
     assert login.grab().save(str(tmp_path / "first-owner-setup-1366.png"))
     login.stack.setCurrentIndex(0)
     qt_app.processEvents()
@@ -110,14 +118,29 @@ def test_first_run_login_exposes_owner_setup_without_default_credentials(tmp_pat
 def test_main_window_has_role_navigation_touch_controls_and_resizes(owner_window, tmp_path):
     window, _factory, app = owner_window
     window.show()
+    window.resize(910, 485)
+    app.processEvents()
+    assert window.width() == 910 and window.height() == 485
+    window.resize(1092, 582)
+    app.processEvents()
+    assert window.width() == 1092 and window.height() == 582
     window.resize(1366, 768)
     app.processEvents()
     assert window.width() == 1366
     assert window.height() == 768
-    assert window.pages.count() == 8
-    assert {"home", "pos", "held", "catalog", "shifts", "users", "reports", "settings"} <= set(
-        window.nav_buttons
-    )
+    assert window.pages.count() == 10
+    assert {
+        "home",
+        "pos",
+        "held",
+        "catalog",
+        "shifts",
+        "history",
+        "reports",
+        "users",
+        "audit",
+        "settings",
+    } <= set(window.nav_buttons)
     assert all(control.accessibleName() for control in window.findChildren(QPushButton))
     fields = (
         window.findChildren(QLineEdit)
@@ -141,7 +164,18 @@ def test_main_window_has_role_navigation_touch_controls_and_resizes(owner_window
     assert _contrast_ratio(GREEN, CHARCOAL) >= 4.5
     assert window.grab().toImage().isNull() is False
 
-    screen_names = ("home", "pos", "held", "catalog", "shifts", "users", "reports", "settings")
+    screen_names = (
+        "home",
+        "pos",
+        "held",
+        "catalog",
+        "shifts",
+        "history",
+        "reports",
+        "users",
+        "audit",
+        "settings",
+    )
     for screen in screen_names:
         window.show_page(screen)
         app.processEvents()

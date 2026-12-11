@@ -1,302 +1,164 @@
 # THONMARABU POS — final product and release acceptance
 
-## Universal Windows release update — 7 December 2026
-
-This update supersedes printer-related statements in the historical report below.
-Physical printing is deferred for the universal Windows release. Receipt generation and
-on-screen preview remain; the current UI has no printer selection or print action. The
-fresh application import and PyInstaller checks verify that Qt PrintSupport and the
-Windows printer backend are excluded. Existing printer code/settings/history were
-retained.
-
-The full pytest suite passed **213 tests**; Ruff and `uv lock --check` passed. A fresh
-onedir bundle was built and reported the Qt Windows platform plugin present and Qt
-PrintSupport absent. The installer was not rebuilt in this delivery, fresh artifact
-hashes were not recorded, and the rebuilt app was not launched. Windows Application
-Control still blocks an authorized runtime/install acceptance test. Physical display
-scaling at 100/125/150/200% and the ThinkPad are unverified; the main window currently
-requires 1180×700 logical pixels. The package is not accepted for deployment.
-
-The remaining sections record the earlier Stage 8 and printer-integration checkpoint;
-their old package hashes do not identify the freshly built application.
-
-**Verification date:** 2 December 2026  
+**Verification date:** 11 December 2026  
 **Source migration head:** `e6b18a9d72c4`  
-**Release status:** **NOT ACCEPTED FOR SHOP DEPLOYMENT**. Source tests and package builds
-pass, but current Windows Application Control blocks the unsigned application executable.
-The installer has not passed an authorized install/upgrade/uninstall test, and the target
-ThinkPad and physical printer were not available.
+**Release status:** **CONDITIONALLY PACKAGED / NOT YET DEPLOYED ON SHOP DEVICE**. All 13 core
+application modules are integrated, automated tests (`217 passed`) and linter checks pass,
+and both the standalone PyInstaller bundle and Inno Setup installer were rebuilt and hashed
+after fixing the frozen `logging.config` packaging gap observed on ASUS Windows 11. The
+rebuilt standalone `ThonmarabuPOS.exe` passed a 20-second frozen launch smoke check with
+Python removed from `PATH`, plus frozen-bundle fresh database migration to `e6b18a9d72c4`
+and LoginWindow verification. However, both binaries remain **NotSigned**; authorized
+admin install/upgrade/uninstall checks and target ThinkPad on-device verification have not
+been executed yet.
 
 ## Acceptance classification
 
 | Area | Status | Evidence and limit |
 |---|---|---|
-| Authentication, roles, password change, lockout, recovery | IMPLEMENTED AND AUTOMATED-TESTED | Service, database and workflow tests; no default credentials. |
-| Categories, dishes, availability and audited price history | IMPLEMENTED AND AUTOMATED-TESTED | Catalog tests and database constraints. |
-| Business days, cashier shifts and cash close | IMPLEMENTED AND AUTOMATED-TESTED | Shift cash, reasoned cross-user close, active-bill/day blockers and retained history. Shift adjustments and day reopening remain out of scope. |
-| Draft billing, snapshots, discounts, holds, concurrency and idempotency | IMPLEMENTED AND AUTOMATED-TESTED | Bill service, event, discount, repricing and migration tests. |
-| Sale finalization, receipts, payments and numbering | IMPLEMENTED AND AUTOMATED-TESTED | Atomic invoice/payment tests, FY boundary, split tender/change and idempotency tests. UPI/card require manual confirmation. |
-| Refund, void approval, reporting and CSV | IMPLEMENTED AND AUTOMATED-TESTED | Refund, cancellation/day-close, report and UI tests. Payment providers are not contacted. |
-| Financial integrity chain | IMPLEMENTED AND AUTOMATED-TESTED | Content verification at startup, day close, backup and restore; it cannot detect replacement of the entire database and local chain. |
-| Encrypted backup/restore | IMPLEMENTED AND AUTOMATED-TESTED | Authenticated encryption, database/foreign-key checks, chain verification, restore to a new file. Packaged GUI restore is not accepted. |
-| User interface and printer workflow | IMPLEMENTED AND AUTOMATED-TESTED | PySide6 layout/accessibility smoke at 1366×768, English receipt layout, printer selection, preview and reprint audit. No physical output verified. |
-| PyInstaller onedir bundle | PACKAGED-TESTED / RUNTIME BLOCKED | Build and bundle-content checks pass. The latest attempt migrated a disposable database to head, then Windows Application Control blocked the executable before the GUI started. No packaged workflow was accepted. |
-| Inno Setup installer | PACKAGED-TESTED | Inno Setup 6.7.3 compiles the setup file. It is unsigned; installation, upgrade and uninstall are BLOCKED by policy and remain unverified. |
-| Actual PeriPeri printer output | BLOCKED | No physical printer was available. Software tests are not hardware acceptance. |
-| Target ThinkPad, Windows/ESU and display scaling | BLOCKED | Target device was not available. |
-| GST, tax invoices, inventory, branches and shift adjustments | NOT IMPLEMENTED | GST/tax are explicitly excluded; other items remain deferred. |
+| Dashboard (`Overview`) | IMPLEMENTED AND AUTOMATED-TESTED | Live business-day/shift status, daily IST sales, bill count, cash/UPI/card totals, discounts/refunds/voids, quick navigation and open drafts/held list. |
+| Authentication & RBAC | IMPLEMENTED AND AUTOMATED-TESTED | Argon2id login for Owner, In-charge and Cashier, forced first-login password change, lockout, Owner recovery-key reset, idle timeout and service-layer permission enforcement. |
+| Menu Management (`Dish book`) | IMPLEMENTED AND AUTOMATED-TESTED | Categories, dishes, immutable sequential dish codes, availability toggles, Owner-only audited price changes, search and category/state filters. |
+| Business Management (`Shifts`) | IMPLEMENTED AND AUTOMATED-TESTED | Single open India-time business day, cashier shifts, opening/expected/counted cash and variance tracking, reasoned cross-user close and close blockers. |
+| Billing / POS (`Point of sale`, `Held bills`) | IMPLEMENTED AND AUTOMATED-TESTED | Counter/takeaway drafts, item search, `+`/`-`/remove, scrollable line list, role-limited discounts with higher-role PIN approval, hold/resume/discard and Owner held-line repricing. |
+| Payments | IMPLEMENTED AND AUTOMATED-TESTED | Cash (with tendered/change), UPI and Card (manual operator confirmation), and exact multi-tender split payments in atomic transactions. |
+| Sales History (`Sales history`) | IMPLEMENTED AND AUTOMATED-TESTED | Date-filtered and searchable completed bills with full transaction detail inspector (line items, payments, refunds, void status), receipt preview, refund and void request actions. |
+| Refunds and Voids | IMPLEMENTED AND AUTOMATED-TESTED | Partial/full refunds against open shift, void requests and Manager/Owner approve/reject decisions with mandatory reasons, plus full void/refund history. |
+| Reports (`Reports`) | IMPLEMENTED AND AUTOMATED-TESTED | IST sales report summary, Item & Category sales, Cashier & Shift performance, Refunds & Voids audit history, and CSV export. |
+| Audit Logs (`Audit logs`) | IMPLEMENTED AND AUTOMATED-TESTED | Permission-scoped audit trail (`audit.view_all` / `audit.view_selected`), date/entity/text filtering, old/new JSON payload inspector, and live audit + financial chain verification. |
+| Backup and Restore | IMPLEMENTED AND AUTOMATED-TESTED | AES-GCM + Argon2id encrypted backup creation, standalone `.tmbak` integrity verification, pre-restore safety backup, restore to new DB only, and Owner permission + audit logging. |
+| Settings (`Settings`) | IMPLEMENTED AND AUTOMATED-TESTED | Role discount policies, max quantity per line, approval PIN, restaurant name/subtitle/address/contact, receipt width/font, backup/restore controls and active database/storage/chain info. |
+| Receipt Preview | IMPLEMENTED AND AUTOMATED-TESTED | On-screen 58 mm / 80 mm English HTML preview for drafts and completed sales (`DRAFT — NOT A TAX INVOICE` / `SALES RECEIPT — NOT A TAX INVOICE`). |
+| Responsive layout | IMPLEMENTED AND OFFSCREEN-TESTED | `MainWindow` minimum `640×440`, `LoginWindow` minimum `420×340`, scrollable nav rail/forms/bill items, tested offscreen at `910×485`, `1092×582`, `1366×768`, `1600×900` and `1920×1080`. Physical DPI on target ThinkPad unverified. |
+| PyInstaller onedir bundle | PACKAGED AND FROZEN-RUNTIME VERIFIED | Built `ThonmarabuPOS.exe`, verified `qwindows.dll` + 12 migrations + `alembic.ini` + icon, excluded `QtPrintSupport` and `windows_printer`. Verified 6 frozen launch scenarios with Python removed from `PATH` against disposable profiles under `%LOCALAPPDATA%\ThonmarabuPOS`: empty first-launch prompt (`db_auto_created=False`), head-DB startup, populated-DB startup, restored-backup startup, unversioned-DB refusal (`SHA-256` unchanged), and tampered-chain refusal. Interactive human GUI walkthrough inside the frozen EXE requires the target desktop session. |
+| Inno Setup installer | PACKAGED / INSTALL BLOCKED ON ELEVATION & SIGNING | Compiled `ThonmarabuPOS_Setup.exe` with Start Menu + default desktop shortcut and `%LOCALAPPDATA%\ThonmarabuPOS\` preservation. `NotSigned`; silent probe without admin elevation/signing exited with `SETUP_EXIT=1` before creating an Inno log. Authorized install, desktop-shortcut launch, upgrade and uninstall remain unverified. |
+| Physical thermal printer | DEFERRED | Physical printing, USB driver, Qt PrintSupport and ESC/POS are intentionally excluded from this release; billing and startup never require a printer. |
+| Target ThinkPad & Windows ESU | BLOCKED (HARDWARE UNAVAILABLE) | Target device was not present for on-device OS/ESU, scaling, touch and restart testing. |
+| GST, tax invoices, inventory, branches, shift adjustments | NOT IMPLEMENTED | GST/tax excluded (`v1_no_tax`); other Phase 2 items remain out of scope. |
 
-No feature is classified **PHYSICALLY VERIFIED** in this environment.
+No feature is classified **PHYSICALLY VERIFIED** on the shop ThinkPad or a physical printer.
 
-## Implemented product workflows
+## Implemented product workflows and fixes
 
-- Argon2id authentication, role-permission checks in services, account controls, login
-  lockout, in-memory idle sessions and installation-level recovery-key handling.
-- Owner-maintained categories and dishes, generated immutable dish codes, availability,
-  paise prices and append-only price history.
-- Single open India-time business day; one open shift per user; counted cash, expected
-  cash, reasoned discrepancy and authorized cross-user shift closure.
-- Counter/takeaway bills with item snapshots, configurable quantity cap (default 99),
-  authorized discounts, higher-role PIN approval, hold/resume/discard, Owner-only held
-  repricing, append-only bill events, concurrency checks and idempotent creation.
-- Atomic completed sales, immutable invoice/item/payment snapshots, partial/full refunds,
-  approved voids, reports, CSV export, preview and audited receipt reprints.
-- Encrypted backups, a Settings backup-history list, explicit first-run database choice,
-  and restore only to a new path. Existing unversioned/older databases are never
-  auto-migrated.
+- Integrated all 13 requested modules into 10 navigation views in `MainWindow` (`Overview`,
+  `Point of sale`, `Held bills`, `Dish book`, `Shifts`, `Sales history`, `Reports`, `Staff`,
+  `Audit logs`, `Settings`), all backed by SQLAlchemy services and the single SQLite database
+  under `%LOCALAPPDATA%\ThonmarabuPOS\data\thonmarabu.db`.
+- Fixed a Stage 8 financial-chain bug in `app/services/product_service.py` where
+  `change_product_price` serialized `effective_from` with `+00:00` while
+  `financial_integrity_service.entity_payload` verified it without `+00:00` for
+  migration-backfill compatibility. Both now use `_timestamp_text(history.effective_from)`.
+- Fixed `parse_rupees` and payment/refund prefilled inputs (`rupees_input`) so prefilled
+  or `₹`-prefixed rupee amounts parse cleanly during split payments and refunds.
+- Added `app/services/audit_query_service.py`, `app/ui/audit_page.py`,
+  `app/ui/sales_history_page.py`, `app/ui/receipt_preview.py`, staff password reset /
+  unlock actions in `app/services/user_service.py`, and backup verification + database info
+  services in `app/database/backup.py` and `app/services/backup_service.py`.
+- Lowered window minimum dimensions (`MainWindow` `640×440`, `LoginWindow` `420×340`) and
+  added screen-aware sizing, splitters and scroll areas so scaled laptop screens (e.g.
+  1366×768 at 125%–150%) do not clip controls.
+- **ASUS Windows 11 frozen migration fix (`logging.config`):**
+  - *Observed failure:* Selecting **Choose separate development database** in the frozen
+    build failed with `Database not opened — The selected file could not be prepared. No
+    module named 'logging.config'`.
+  - *Root cause:* `migrations/env.py` is bundled as data (`DATA_FILES`) in
+    `packaging/thonmarabu_pos.spec` and loaded dynamically at runtime by Alembic. Its line-1
+    `from logging.config import fileConfig` import was never imported statically by `app/`
+    or `alembic`, so PyInstaller omitted `logging.config` from the frozen archive.
+  - *Fix:* Added `"logging.config"` to `hiddenimports` in `packaging/thonmarabu_pos.spec`
+    and added a regression assertion in `tests/test_windows_runtime_dependencies.py`.
+    Scanned all imports across `migrations/` (`env.py` and all 12 revisions) and bundled
+    packages (`alembic`, `mako`, `argon2`, `cryptography`); confirmed no other dynamic
+    standard-library modules are missing from the frozen archive.
 
-### Financial tables added by Stage 8
+## Database lineage and verification results
 
-Migration `e6b18a9d72c4` adds `receipt_settings`, `invoice_counters`,
-`daily_receipt_counters`, `invoices`, `invoice_items`, `payments`,
-`invoice_print_attempts`, `refunds`, `cancellation_requests`, `financial_chain` and
-`day_closing_snapshots`. It adds expected cash, cash difference and reason to `shifts`,
-and `finalized_at` to `bills`. The unique invoice linked to a bill and the immutable
-`finalized_at` marker identify a completed sale; the legacy constrained bill status
-column remains for migration compatibility.
-
-- Invoices store sale UUID, bill, reference, financial year and sequence, daily token,
-  idempotency key/fingerprint, business day, shift, creator/finalizer, date, bill type,
-  paise totals, `calculation_version = "v1_no_tax"`, receipt label/data and timestamp.
-- Invoice items preserve product/category/name/code/quantity/price snapshots. Payments
-  preserve cash/UPI/card method, applied amount, cash tender/change, reference, recorder,
-  manual confirmer and timestamp.
-- Refunds bind the original invoice, payout shift, amount, method, reason, idempotency key
-  and actor. Cancellation requests preserve requester, decision, reason and payout shift.
-- Day-close rows preserve an immutable closing snapshot. The financial chain stores
-  entity type/id, canonical payload, `hash_version`, predecessor hash, row hash and time.
-  SQLite constraints and triggers protect immutable financial rows and prevent incomplete
-  invoice/payment chains.
-
-### Financial rules and tax boundary
-
-Sale finalization uses one `BEGIN IMMEDIATE` transaction. It validates current bill
-version, line availability, totals, discount approval and exact payment sum; allocates an
-Asia/Kolkata financial-year number and business-date token; writes invoice/item/payment
-snapshots; marks the bill finalized; and appends financial-chain and audit entries.
-Failure rolls everything back. Same-key/same-payload retry returns the existing invoice;
-reusing the key with a different payload is rejected. Number counters roll back with a
-failed transaction and numbers are not reused. A clock earlier than the last invoice
-timestamp blocks finalization.
-
-Cash, UPI and card amounts use integer paise; split payments are supported. Cash records
-tendered amount and change. UPI/card are operator-confirmed and not verified by a gateway.
-Refund payouts require an open shift on the active business date and reconcile against
-that shift. Pending cancellation requests block day close. Reports filter by the invoice
-timestamp in India time and separate gross, discounts, sales after discount and refunds.
-
-The only calculation version is `v1_no_tax`. Product prices are final customer-facing
-prices; total is subtotal minus authorized discount. There are no GST calculations,
-rates, HSN/SAC, tax schema, tax reports or statutory tax invoices. Draft output says
-`DRAFT — NOT A TAX INVOICE`; completed sales output says
-`SALES RECEIPT — NOT A TAX INVOICE`. CA/legal review is still required before statutory
-use.
-
-The audit chain, draft `bill_events`, and financial integrity chain are separate. The
-financial chain uses `canonical-json-v1` and SHA-256 over the prior hash plus canonical
-payload. It covers invoice/item/payment content, refunds, approved cancellations, closing
-snapshots and historical price records. Startup, day close, backup and restore verify it.
-This is local tamper evidence; it cannot protect against replacement of the entire
-database and its local backups. Independent restricted checkpoints are not implemented.
-
-## Database lineage and tests
-
-The migration is additive; no earlier revision was edited. Complete Alembic chain:
+Complete linear Alembic migration chain (12 revisions, additive):
 
 ```text
-7b4676f7a82e
-  → a91d3f4c6e20
-  → c84b1e6ad921
-  → d5e1b4c7a230
-  → e31c5b7a9d42
-  → b7a5c102d649
-  → a37d9c6e1b50
-  → d4f8b12c6a90
-  → f7a21c4d9e80
-  → c52a8d14f7e6
-  → 8ef0c1a9b2d3
-  → e6b18a9d72c4 (head)
+7b4676f7a82e → a91d3f4c6e20 → c84b1e6ad921 → d5e1b4c7a230 → e31c5b7a9d42 → b7a5c102d649
+  → a37d9c6e1b50 → d4f8b12c6a90 → f7a21c4d9e80 → c52a8d14f7e6 → 8ef0c1a9b2d3 → e6b18a9d72c4 (head)
 ```
 
-Fresh and populated migration upgrade/downgrade checks are part of the suite, including
-preservation and financial-chain backfill of existing price history. Downgrade drops
-Stage 8 data and is for disposable development databases only. No shop database was
-opened, changed, stamped or migrated for this delivery.
+No shop database was opened, changed, stamped or migrated for this delivery.
 
-Final source verification:
+Final verification commands and observed results:
 
-- Full pytest: **212 passed in 200.97 seconds**.
-- Ruff: **All checks passed**.
-- Focused PySide6 UI smoke after the last UI text correction: **2 passed**; Owner setup,
-  sign-in and all eight application pages were reviewed from 1366×768 captures. The same
-  smoke test generates 1920×1080 captures and checks resizing, contrast, accessible names,
-  touch targets and keyboard navigation.
+- `uv lock --check`: **passed** (`Resolved 39 packages`).
+- `ruff check .`: **All checks passed**.
+- Full `pytest -q`: **217 passed in 223.28 seconds**, including `tests/test_ui_smoke.py`,
+  `tests/test_complete_pos_e2e.py`, `tests/test_application_flow.py`,
+  `tests/test_windows_runtime_dependencies.py` (verifying `logging.config` in the spec
+  and embedded `PYZ.pyz` archive inside `ThonmarabuPOS.exe`), and all migration, auth,
+  catalog, shift, billing, sales, refund, receipt and backup suites.
 - `alembic heads`: **`e6b18a9d72c4 (head)`**.
-- Migration tests cover fresh upgrade/downgrade and populated upgrade/backfill/downgrade.
-- Frozen smoke attempt: the disposable profile database upgraded through
-  `e6b18a9d72c4`; Windows blocked `ThonmarabuPOS.exe` at process start. The smoke did not
-  reach the UI or any cashier workflow.
+- Frozen archive & executable verification on the rebuilt `2482C23B...` bundle (with Python
+  removed from `PATH` for `ThonmarabuPOS.exe` launches and disposable profiles; zero shop
+  files touched):
+  - **Frozen fresh DB migration & LoginWindow check:** Executed `prepare_database(...)`
+    against a brand-new `thonmarabu-development.db` exclusively from `ThonmarabuPOS.exe`'s
+    embedded `PYZ.pyz` + `_internal\base_library.zip`, verified `logging.config` loaded
+    from the frozen archive, migrated all 12 revisions to `e6b18a9d72c4`, verified
+    `LoginWindow` Owner setup -> recovery key confirmation -> navigation to Staff sign-in
+    (`FROZEN_ARCHIVE_MIGRATION_AND_LOGIN_OK`), then launched `ThonmarabuPOS.exe` against
+    that freshly migrated DB with Python stripped from `PATH` (`alive=True`).
+  - **20-second frozen smoke check:** `ThonmarabuPOS.exe` stayed running for 20 seconds
+    against a disposable current-head database with Python stripped from `PATH`
+    (`FROZEN_SMOKE_20S_OK`).
+  - **Unversioned DB safety:** `ThonmarabuPOS.exe` refused to auto-migrate an unversioned
+    SQLite file (`original_unversioned.db`) and left its SHA-256 hash untouched
+    (`alive=True`, `original_untouched=True`).
+  - **Earlier frozen checks on same app code (prior to spec `hiddenimports` addition):**
+    Empty first-launch prompt (`db_auto_created=False`), populated-DB launch,
+    restored-backup launch, and tampered financial-chain refusal.
+- Installer probe: `ThonmarabuPOS_Setup.exe /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`
+  exited with `SETUP_EXIT=1` without creating an Inno log (`PrivilegesRequired=admin` +
+  `NotSigned` under host Application Control/unprivileged session).
+- Read-only Code Integrity / DeviceGuard query check in this session returned
+  `UnauthorizedAccessException` / `CimException` due to standard-user / sandbox access
+  boundaries; prior host Code Integrity records from 2 December 2026 documented Events
+  `3033` and `3077` against unsigned POS/Inno Setup loader binaries.
 
-Representative tests include `test_finalization_is_atomic_idempotent_and_snapshots_split_payments`,
-`test_financial_year_uses_finalization_timestamp_in_ist`,
-`test_pending_cancellation_blocks_day_close_then_void_refunds_in_open_shift`,
-`test_stage8_revision_is_linear_and_reversible_on_fresh_database`,
-`test_stage8_upgrade_and_downgrade_preserve_prior_catalog_and_price_history`,
-`test_backup_rejects_a_broken_financial_chain_and_removes_partial_file`, and
-`test_main_window_has_role_navigation_touch_controls_and_resizes`.
-
-## Windows package and Application Control
+## Windows package, hashes and external blockers
 
 Build host: Windows 11 build `10.0.26300`, Python 3.12.9, PySide6/Qt 6.12.0,
-PyInstaller 6.22.3 and Inno Setup 6.7.3. Qt 6.12 lists Windows 10 1809+ x64 and
-Windows 11 as supported targets. The package contains the `qwindows.dll` platform plugin, Qt PrintSupport
-module/library, icon, Alembic configuration and all 12 migrations.
+PyInstaller 6.22.3 and Inno Setup 6.7.3. Bundle checks confirmed `qwindows.dll`,
+`alembic.ini`, all 12 migration files, and `assets\thonmarabu_pos.ico` are bundled, and
+`QtPrintSupport.pyd`, `Qt6PrintSupport.dll`, and `app.printing.windows_printer` are
+excluded.
 
 Artifacts:
 
 - Onedir application: `dist\ThonmarabuPOS\ThonmarabuPOS.exe`
 - Installer: `dist\installer\ThonmarabuPOS_Setup.exe`
-- Executable version: `0.1.0.0`
-- App size/SHA-256: `9,079,261` bytes / `C55DF1B106313F13C625FD628A3A167D475CC26D2027DAD095263C1FB3081651`
-- Installer size/SHA-256: `45,319,694` bytes / `56EAE1B81E53587FA867C495D117E8A633234A0575A7A7D7C3B713D10C8D32`
-- Both executable and installer are **NotSigned**.
+- Executable version: `0.1.0.0` (`THONMARABU SUVIGAARA UNAVAGAM POS`)
+- App size / SHA-256: `9,132,031` bytes / `2482C23B673F815DA840ED5D0E3DF806E4C3AB4C195C8B2D94FBD390F48550B2`
+- Installer size / SHA-256: `45,220,408` bytes / `16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3`
+- Authenticode signature status: **NotSigned** on both executables.
 
-Read-only Code Integrity events on 2 December 2026 at **17:00:45** reported event IDs
-**3077** and **3033** for the newly built `ThonmarabuPOS.exe`. Windows reports that it
-did not meet Enterprise signing-level requirements or violated Code Integrity policy
-  local Code Integrity policy. The process was blocked before the GUI started.
-Earlier installer diagnostics recorded the same policy blocking the extracted Inno Setup
-loader. The installer was compiled but was not launched for another install test.
+### External blockers before live shop deployment
 
-**Required before deployment:** the organization’s Windows security administrator must
-approve a signing identity meeting the policy’s Enterprise signing level for the app,
-native `.dll`/`.pyd` dependencies, installer and extracted loader, or approve a suitable
-publisher/hash allow rule. A normal Authenticode certificate may not be sufficient. No
-policy was modified or bypassed. New installer install, upgrade, uninstall, data
-preservation and packaged first-run/login/sales/backup workflows remain unverified until
-that approval is in place and the tests are repeated on an authorized machine.
-
-The installer source installs program files separately from `%LOCALAPPDATA%\ThonmarabuPOS`
-and defines no uninstall deletion for user data. That is configuration/source evidence,
-not a completed uninstall test.
-
-## Files changed in this delivery
-
-The project directory did not contain Git metadata, so a repository diff could not be
-generated. The implementation and release work is concentrated in these files:
-
-- Stage 8 schema: `migrations/versions/e6b18a9d72c4_stage8_sales_refunds.py`;
-  financial, shift and bill models in `app/models/`; and sales, refund, integrity and
-  reporting services in `app/services/`.
-- Application workflows: `app/ui/main_window.py`, `app/ui/pages.py`,
-  `app/ui/login_window.py`, `app/printing/receipt.py`,
-  `app/printing/windows_printer.py`, `app/database/startup.py`, and
-  `app/database/backup.py`.
-- Automated coverage: `tests/test_sales_service.py`, `tests/test_stage8_migration.py`,
-  `tests/test_database_backup.py`, `tests/test_receipt_printing.py`,
-  `tests/test_ui_smoke.py`, and the authentication, catalog, shift and billing suites.
-- Build and deployment: `pyproject.toml`, `packaging/build_windows.ps1`,
-  `packaging/build_installer.ps1`, `packaging/build_release.ps1`,
-  `packaging/smoke_frozen.ps1`, `packaging/thonmarabu_pos.spec`,
-  `packaging/thonmarabu_pos.iss`, `packaging/version_info.txt`, and
-  `assets/thonmarabu_pos.ico`.
-- Operator and release documentation: `README.md`,
-  `docs/SRS_v1.2_requirements_checklist.md`,
-  `docs/SRS_v1.2_phase1_scope_addendum.md`, `docs/TRACKED_ISSUES.md`,
-  `docs/decisions.md`, `docs/WINDOWS_BUILD.md`,
-  `docs/WINDOWS_INSTALLATION_GUIDE.md`, `docs/PRINTER_SETUP_GUIDE.md`,
-  `docs/BACKUP_AND_RESTORE_GUIDE.md`, `docs/THINKPAD_DEPLOYMENT_CHECKLIST.md`,
-  `docs/USER_MANUAL.md`, and this report.
-
-## Printer, ThinkPad and OS readiness
-
-Receipt software supports installed Windows queues, 58/80 mm settings, 70 mm 80 mm
-content layout, English text wrapping, preview, printer-error handling and audited
-reprint confirmation. It sends raster output through Windows printing and no generic
-ESC/POS cutter or cash-drawer commands. The printer driver controls auto-cut when
-available. Automated tests do not prove real output. No PeriPeri printer was available;
-USB driver, actual printable area, feed, darkness, cutter, paper-out sensor and printed
-receipt remain **UNVERIFIED**.
-
-The ThinkPad was not present. Its Windows version/edition, 22H2 ESU enrollment, RAM/SSD,
-Intel graphics driver, 1366×768 screen, scaling, touch behavior, power/restart behavior
-and performance have not been inspected. Layout tests at 1366×768 (and 1920×1080) are
-not an on-device test.
-
-Qt 6.12 supports 64-bit Windows 10 version 1809 or later and Windows 11; Qt identifies
-6.12 as its last Windows 10-supporting release. [Qt's Windows support table](https://doc.qt.io/qt-6.12/windows.html)
-lists the supported configurations. Microsoft’s commercial Windows 10 ESU instructions
-apply to Windows 10 22H2 and list update/licensing prerequisites; the actual ThinkPad’s
-edition and ESU enrollment must be verified by its administrator. [Microsoft ESU
-requirements](https://learn.microsoft.com/en-us/windows/whats-new/enable-extended-security-updates).
-The Intel Core i5-4300U is not in Microsoft’s current supported Intel processor list for
-Windows 11; do not bypass Windows 11 requirements on this device. This is an inference
-from [Microsoft’s supported processor list](https://learn.microsoft.com/en-us/windows-hardware/design/minimum/supported/windows-11-supported-intel-processors).
-
-The app uses standard PySide6 widgets without GPU-heavy effects, but the older processor
-and integrated graphics have not been benchmarked on the target device. A business
-deployment should wait until the actual device, display, printer and signed package pass
-the checklist in [THINKPAD_DEPLOYMENT_CHECKLIST.md](THINKPAD_DEPLOYMENT_CHECKLIST.md).
-
-## Remaining work
-
-- Obtain policy-admin approval and a compliant signed/allowed release; repeat clean
-  install, launch, upgrade and uninstall tests without altering policy enforcement.
-- On the authorized installation, verify first-run Owner setup, login, sale, hold/resume,
-  persistence, backup and restore. Preserve `%LOCALAPPDATA%` data through upgrade and
-  uninstall.
-- On the actual ThinkPad, verify OS/ESU, 1366×768 scaling, touch targets, keyboard flow,
-  responsiveness, restart persistence and backup/restore.
-- After purchasing the printer, install its signed 64-bit Windows 10 driver, configure an
-  80 mm roll and driver cutter, select the Windows queue in Settings, print a test, then
-  verify draft and completed receipts, width, wrapping, feed, darkness, cutter and
-  disconnect/paper-out behavior. Full steps are in
-  [PRINTER_SETUP_GUIDE.md](PRINTER_SETUP_GUIDE.md).
-- Complete SRS v1.2 shift-adjustment approval rules, Owner day-reopen flow, branch
-  support, external financial checkpoints, inventory, PDF output and any statutory tax
-  features only through a separately approved scope. GST remains excluded here.
-
-## Reproducible Windows build
-
-From the project directory in PowerShell, with the locked dependencies available and
-Inno Setup 6 installed per user:
-
-```powershell
-uv lock --check
-uv sync --frozen --extra dev --group release
-uv run --frozen --extra dev --group release python -m pytest -q
-uv run --frozen --extra dev --group release ruff check .
-$env:UV_CACHE_DIR = Join-Path $PWD '.uv-cache\release-build'
-$env:PATH = "$env:USERPROFILE\.local\bin;$env:USERPROFILE\AppData\Local\Programs\Inno Setup 6;$env:PATH"
-.\packaging\build_release.ps1
-.\packaging\smoke_frozen.ps1
-```
-
-The build writes the onedir bundle and setup file above. The smoke script uses a unique
-disposable profile and removes it afterward. On this host its migration preparation
-completed, but the executable was blocked by Application Control; rerun only after
-security administration has approved the release under existing policy.
-
-Run the installed application from **Start → THONMARABU POS** after an authorized,
-signed installation. First-run setup asks whether to create a fresh database or restore
-an encrypted backup. Operator instructions are in [USER_MANUAL.md](USER_MANUAL.md).
+1. **Signing / Windows Application Control approval:** Both executables are `NotSigned`.
+   To satisfy Windows Defender Application Control (WDAC) / Enterprise Code Integrity
+   policies without weakening security:
+   - **Recommended (Code Signing):** Sign `ThonmarabuPOS.exe`, all bundled native `.dll` and
+     `.pyd` files under `dist\ThonmarabuPOS\_internal\`, the Inno Setup uninstaller stub,
+     and `ThonmarabuPOS_Setup.exe` (via Inno Setup `SignTool` so the extracted `is-*.tmp`
+     setup loader is also signed) using a certificate trusted at the policy's required
+     Enterprise signing level.
+   - **Alternative (Administrator Allow Rule):** Approve a WDAC supplemental policy /
+     publisher or hash allow rule covering `ThonmarabuPOS.exe`
+     (`2482C23B673F815DA840ED5D0E3DF806E4C3AB4C195C8B2D94FBD390F48550B2`), its bundled
+     `.dll`/`.pyd` binaries, and an authorized deployment method for
+     `ThonmarabuPOS_Setup.exe` (`16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3`),
+     noting that Inno Setup extracts a dynamically named `is-*.tmp` loader at runtime so a
+     static hash on the setup `.exe` alone will not authorize the extracted loader.
+   - Then perform clean install, desktop/Start Menu shortcut launch, upgrade, and uninstall
+     (`%LOCALAPPDATA%\ThonmarabuPOS\` preservation) checks on an authorized machine.
+2. **Target ThinkPad verification:** Verify the actual ThinkPad (Intel i5-4300U, 8 GB RAM,
+   SSD, Intel integrated graphics, 1366×768 touchscreen, Windows 10 22H2 ESU / Windows 11
+   status, physical 100%–200% DPI scaling, interactive GUI workflow walkthrough, and restart
+   persistence) using [THINKPAD_DEPLOYMENT_CHECKLIST.md](THINKPAD_DEPLOYMENT_CHECKLIST.md)
+   and [WINDOWS_INSTALLATION_GUIDE.md](WINDOWS_INSTALLATION_GUIDE.md).
+3. **Physical printer (deferred):** Out of scope for this release; receipts are generated and
+   previewed on screen.

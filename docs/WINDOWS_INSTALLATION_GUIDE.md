@@ -1,64 +1,50 @@
-# Windows installation and first run
+# Windows & ThinkPad installation guide
 
 ## Requirements
 
-- 64-bit Windows 10 version 1809 or later, or Windows 11 (the supported Qt 6.12
-  Windows configurations).
-- A Windows account that can install software under Program Files and write to its
-  own `%LOCALAPPDATA%` folder.
-- Physical printer hardware or a printer driver is not required. This release generates
-  and previews receipts on screen; physical printing is deferred.
+- **OS:** 64-bit Windows 10 version **22H2** with active Extended Security Updates (ESU) coverage, or 64-bit Windows 11 on hardware meeting Microsoft's processor requirements (the pinned Qt 6.12 runtime supports Windows 10 1809+ x64 and Windows 11 x64; Qt 6.12 is the final Qt release supporting Windows 10).
+- **Hardware note:** Do not install Windows 11 on an Intel Core i5-4300U ThinkPad by bypassing Microsoft hardware requirements. Verify actual Windows 10 22H2 ESU coverage with your administrator.
+- **Account & permissions:** Administrator approval for installation into Program Files (and compliant signing/Application Control approval), plus standard write access to `%LOCALAPPDATA%\ThonmarabuPOS\`.
+- **No external runtime or printer needed:** Python, VS Code, Git, terminal tools, internet access, and physical printers are **not** required after installation. Physical printing is deferred; receipts are generated and previewed on screen.
 
-Windows 10 general support ended on 14 October 2025. Verify the exact edition's
-security-update coverage before deployment. Qt 6.12 is the final Qt release that
-supports Windows 10. See Microsoft's
-[Windows 10 lifecycle](https://learn.microsoft.com/en-us/windows/release-health/release-information)
-and Qt's [Windows support table](https://doc.qt.io/qt-6.12/windows.html).
+References: [Windows 10 lifecycle](https://learn.microsoft.com/en-us/windows/release-health/release-information), [Microsoft Windows 10 ESU](https://learn.microsoft.com/en-us/windows/whats-new/enable-extended-security-updates), [Qt 6.12 for Windows](https://doc.qt.io/qt-6.12/windows.html).
 
-The application is packaged as a one-directory desktop application and does not need
-Python, VS Code, Git or a terminal after installation. The installer creates Start Menu
-and optional desktop shortcuts. It installs program files under Program Files. Business
-data is stored separately under `%LOCALAPPDATA%\ThonmarabuPOS\` and is preserved by
-uninstall and upgrade.
+## Pre-install verification & Application Control
 
-## First launch
+1. Copy `ThonmarabuPOS_Setup.exe` (or the verified `ThonmarabuPOS` bundle if deploying via approved package) to the target ThinkPad.
+2. Verify the installer SHA-256 hash in PowerShell before running:
+   ```powershell
+   Get-FileHash .\ThonmarabuPOS_Setup.exe -Algorithm SHA256
+   ```
+   Expected SHA-256 for this build: `16FA8BB1C260AEA6CA068E67C2BDCE597EE13CDB85658A82DA3AC4124B422CF3` (`45,220,408` bytes).
+3. **Administrator / Code Integrity approval:** This build's executables are currently **NotSigned**. If Windows Defender Application Control (WDAC) / Code Integrity enforces publisher or Enterprise signing level, the IT/security administrator must first either:
+   - Sign `ThonmarabuPOS.exe`, bundled `.dll`/`.pyd` files, and `ThonmarabuPOS_Setup.exe` (including its extracted setup loader via Inno Setup `SignTool`) with a policy-trusted certificate, **or**
+   - Approve an administrator rule covering the application bundle and installer/loader without weakening or disabling the policy.
 
-1. Double-click **THONMARABU POS**.
-2. Choose **Start with a fresh database** for a new shop installation, or choose
-   **Restore encrypted backup** and provide the backup key.
-3. Fresh setup creates an empty database and opens Owner account setup. There are no
-   default credentials; create the first Owner account and save the displayed recovery
-   key outside this computer.
-4. Create a second active Owner account for continuity.
+## Installation steps on the ThinkPad
 
-The default database lives at
-`%LOCALAPPDATA%\ThonmarabuPOS\data\thonmarabu.db`. Backups, logs and local configuration
-are stored separately under `backups`, `logs` and `config`.
+1. Run the authorized `ThonmarabuPOS_Setup.exe` as administrator.
+2. Accept the default install folder (`Program Files\ThonmarabuPOS`).
+3. Leave **Create a desktop shortcut** checked (enabled by default) and complete the wizard.
+4. Confirm both the **Desktop shortcut (`THONMARABU POS`)** and **Start Menu (`THONMARABU POS`)** launch the application without Python or terminal windows.
 
-## Database safety
+## First launch & Owner setup
 
-The application migrates only a genuinely new database file. An existing unversioned or
-unsupported database is never auto-migrated or overwritten. Startup explains the
-condition and offers a separate development database or encrypted restore into a new
-file. Existing shop data remains untouched. Restored backups must match this build's
-Alembic head; unsupported revisions are rejected rather than silently upgraded.
+1. Double-click **THONMARABU POS** on the desktop or Start Menu.
+2. Choose **Start with a fresh database** for a new shop setup (or **Restore encrypted backup** to load an existing `.tmbak` file into a new database).
+3. Create the initial **Owner** account (no default credentials exist), copy the one-time **recovery key** to secure offline storage outside the ThinkPad, and confirm the key when prompted.
+4. Sign in, change the temporary password if prompted, and create a second active **Owner** account plus **In-charge** and **Cashier** accounts in **Staff**.
 
-## Upgrades and removal
+All business data is stored outside Program Files under `%LOCALAPPDATA%\ThonmarabuPOS\`:
+- `data\thonmarabu.db` — live SQLite database
+- `backups\` — AES-GCM encrypted `.tmbak` backups
+- `config\` — local preferences (`printer_settings.json`, `selected_database_path.txt`)
+- `logs\` — rotating application logs (`app.log`)
 
-Install the newer setup over the existing application directory. The installer does not
-remove `%LOCALAPPDATA%\ThonmarabuPOS\` during upgrade or uninstall. Create and verify an
-encrypted backup before upgrading a live installation, then test the new version against
-a disposable copy first. Do not point a development build at the shop database.
+## Database safety, upgrades, and uninstall
 
-For locked Windows build and installer instructions, see
-[`WINDOWS_BUILD.md`](WINDOWS_BUILD.md). For printer configuration, see
-[`PRINTER_SETUP_GUIDE.md`](PRINTER_SETUP_GUIDE.md); it documents the current deferral and
-does not ask you to install a driver. The target device's checks are in
-[`THINKPAD_DEPLOYMENT_CHECKLIST.md`](THINKPAD_DEPLOYMENT_CHECKLIST.md).
+- **No silent auto-migration:** Existing unversioned or unsupported databases are never overwritten or auto-migrated. Startup explains the state and preserves the original file untouched.
+- **Upgrades:** Create and verify an encrypted backup first. Install the newer `ThonmarabuPOS_Setup.exe` over the existing Program Files folder. `%LOCALAPPDATA%\ThonmarabuPOS\` is untouched.
+- **Uninstall:** Uninstalling from Windows Settings removes only Program Files and shortcuts; `%LOCALAPPDATA%\ThonmarabuPOS\` is preserved.
 
-This folder contains installed program files only. The database, settings and backups
-stay under `%LOCALAPPDATA%\ThonmarabuPOS\`; the installer is configured not to remove
-that data on uninstall or upgrade. Keep a verified encrypted backup before upgrades.
-The current installer has not passed an authorized installation test because Windows
-Application Control blocked its unsigned loader. Do not weaken that policy; ask the
-security administrator to approve the required signer/installer/loader first.
+See [`THINKPAD_DEPLOYMENT_CHECKLIST.md`](THINKPAD_DEPLOYMENT_CHECKLIST.md), [`WINDOWS_COMPATIBILITY.md`](WINDOWS_COMPATIBILITY.md), [`WINDOWS_BUILD.md`](WINDOWS_BUILD.md), and [`FINAL_RELEASE_ACCEPTANCE_REPORT.md`](FINAL_RELEASE_ACCEPTANCE_REPORT.md).

@@ -9,12 +9,14 @@ from typing import ClassVar
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -31,9 +33,14 @@ from app.services.permissions import (
     MANAGE_SETTINGS,
     MANAGE_USERS,
     TOGGLE_AVAILABILITY,
+    VIEW_ALL_AUDIT,
     VIEW_BILL_HISTORY,
+    VIEW_CATALOG,
+    VIEW_OWN_SHIFT_SUMMARY,
+    VIEW_SELECTED_AUDIT,
 )
 from app.services.session_state import AuthSession, resolve_session_user
+from app.ui.audit_page import AuditLogsPage
 from app.ui.components import nav_button
 from app.ui.pages import (
     CatalogPage,
@@ -45,6 +52,7 @@ from app.ui.pages import (
     ShiftPage,
     UsersPage,
 )
+from app.ui.sales_history_page import SalesHistoryPage
 from app.ui.theme import BRASS, GREEN, MUTED, PARCHMENT
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
@@ -58,8 +66,10 @@ class MainWindow(QMainWindow):
         "held": "Held bills",
         "catalog": "Dish book",
         "shifts": "Business day & shifts",
-        "users": "Staff book",
+        "history": "Sales history",
         "reports": "Sales & close reports",
+        "users": "Staff book",
+        "audit": "Audit logs & integrity",
         "settings": "House settings",
     }
 
@@ -76,8 +86,16 @@ class MainWindow(QMainWindow):
                 permission.permission_code for permission in self.current_user.role.permissions
             }
         self.setWindowTitle("THONMARABU POS · Counter")
-        self.setMinimumSize(1180, 700)
-        self.resize(1440, 850)
+        self.setMinimumSize(640, 440)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self.resize(
+                min(1440, max(640, available.width() - 16)),
+                min(850, max(440, available.height() - 16)),
+            )
+        else:
+            self.resize(1366, 768)
 
         central = QWidget()
         main = QHBoxLayout(central)
@@ -88,8 +106,8 @@ class MainWindow(QMainWindow):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(18, 12, 18, 16)
-        content_layout.setSpacing(12)
+        content_layout.setContentsMargins(14, 10, 14, 12)
+        content_layout.setSpacing(10)
         self.header = self._build_header()
         content_layout.addWidget(self.header)
         self.pages = QStackedWidget()
@@ -104,8 +122,10 @@ class MainWindow(QMainWindow):
             "held": HeldBillsPage(self),
             "catalog": CatalogPage(self),
             "shifts": ShiftPage(self),
-            "users": UsersPage(self),
+            "history": SalesHistoryPage(self),
             "reports": ReportsPage(self),
+            "users": UsersPage(self),
+            "audit": AuditLogsPage(self),
             "settings": SettingsPage(self),
         }
         for name, page in self.page_widgets.items():
@@ -118,10 +138,12 @@ class MainWindow(QMainWindow):
         self._add_nav("home", "Overview", "home", None)
         self._add_nav("pos", "Point of sale", "pos", CREATE_BILLS)
         self._add_nav("held", "Held bills", "held", VIEW_BILL_HISTORY)
-        self._add_nav("catalog", "Dish book", "catalog", "catalog.view")
+        self._add_nav("catalog", "Dish book", "catalog", VIEW_CATALOG)
         self._add_nav("shifts", "Shifts", "shift", "shift.manage_own")
+        self._add_nav("history", "Sales history", "history", VIEW_OWN_SHIFT_SUMMARY)
+        self._add_nav("reports", "Reports", "reports", VIEW_OWN_SHIFT_SUMMARY)
         self._add_nav("users", "Staff", "users", MANAGE_USERS)
-        self._add_nav("reports", "Sales & reports", "reports", "reports.view_own_shift")
+        self._add_nav("audit", "Audit logs", "audit", (VIEW_ALL_AUDIT, VIEW_SELECTED_AUDIT))
         self._add_nav("settings", "Settings", "settings", MANAGE_SETTINGS)
         self.show_page("home")
 
@@ -132,9 +154,22 @@ class MainWindow(QMainWindow):
         self.session_timer.timeout.connect(self._check_session)
         self.session_timer.start(5000)
         self._update_clock()
+        self._update_responsive_chrome()
         QShortcut(QKeySequence("Ctrl+1"), self, activated=lambda: self.show_page("home"))
         QShortcut(QKeySequence("Ctrl+2"), self, activated=lambda: self.show_page("pos"))
         QShortcut(QKeySequence("Ctrl+3"), self, activated=lambda: self.show_page("held"))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_responsive_chrome()
+
+    def _update_responsive_chrome(self) -> None:
+        if hasattr(self, "rail"):
+            self.rail.setFixedWidth(174 if self.width() < 960 else 206)
+        if hasattr(self, "clock_status"):
+            self.clock_status.setVisible(self.width() >= 780)
+        if hasattr(self, "business_status"):
+            self.business_status.setVisible(self.width() >= 720)
 
     @property
     def is_owner(self) -> bool:
@@ -167,30 +202,40 @@ class MainWindow(QMainWindow):
     def _build_rail(self) -> QFrame:
         rail = QFrame()
         rail.setObjectName("panel")
-        rail.setFixedWidth(214)
+        rail.setFixedWidth(206)
         rail.setStyleSheet(
             "QFrame#panel { background:#201e19; border:0; border-right:1px solid #524a3a; border-radius:0; }"
         )
         self.rail_layout = QVBoxLayout(rail)
-        self.rail_layout.setContentsMargins(13, 18, 13, 16)
+        self.rail_layout.setContentsMargins(10, 12, 10, 12)
         self.rail_layout.setSpacing(6)
         monogram = QLabel("T")
         monogram.setAlignment(Qt.AlignmentFlag.AlignCenter)
         monogram.setStyleSheet(
-            f"font: bold 38px Georgia; color:{BRASS}; padding:7px; border:1px solid #524a3a;"
+            f"font: bold 32px Georgia; color:{BRASS}; padding:5px; border:1px solid #524a3a;"
         )
         self.rail_layout.addWidget(monogram)
         brand = QLabel("THONMARABU\nSuvigaara Unavagam")
         brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        brand.setStyleSheet(f"font: bold 14px Georgia; color:{PARCHMENT}; padding:10px 3px 14px;")
+        brand.setWordWrap(True)
+        brand.setStyleSheet(f"font: bold 13px Georgia; color:{PARCHMENT}; padding:6px 2px 8px;")
         self.rail_layout.addWidget(brand)
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.HLine)
         separator.setStyleSheet("background:#a9653e; max-height:2px;")
         self.rail_layout.addWidget(separator)
-        self.rail_layout.addStretch(1)
-        self.rail_nav_anchor = self.rail_layout.count()
-        self.rail_layout.addStretch(2)
+
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_container = QWidget()
+        self.nav_layout = QVBoxLayout(nav_container)
+        self.nav_layout.setContentsMargins(0, 4, 0, 4)
+        self.nav_layout.setSpacing(4)
+        self.nav_layout.addStretch(1)
+        nav_scroll.setWidget(nav_container)
+        self.rail_layout.addWidget(nav_scroll, 1)
+
         note = QLabel("LOCAL POS\nOffline-first")
         note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         note.setObjectName("muted")
@@ -201,9 +246,9 @@ class MainWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("panel")
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(14, 9, 14, 9)
+        layout.setContentsMargins(12, 8, 12, 8)
         self.screen_title = QLabel("Overview")
-        self.screen_title.setStyleSheet("font-size:17px;font-weight:700;")
+        self.screen_title.setStyleSheet("font-size:16px;font-weight:700;")
         self.business_status = QLabel("Business day · checking")
         self.business_status.setObjectName("muted")
         self.shift_status = QLabel("Shift · checking")
@@ -224,13 +269,17 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.logout_button)
         return header
 
-    def _add_nav(self, page: str, label: str, icon: str, permission: str | None) -> None:
-        if permission is not None and permission not in self._permissions:
-            return
+    def _add_nav(
+        self, page: str, label: str, icon: str, permission: str | tuple[str, ...] | None
+    ) -> None:
+        if permission is not None:
+            required = (permission,) if isinstance(permission, str) else permission
+            if not any(code in self._permissions for code in required):
+                return
         control = nav_button(label, icon)
+        control.setMinimumHeight(42)
         control.clicked.connect(lambda _checked=False, name=page: self.show_page(name))
-        self.rail_layout.insertWidget(self.rail_nav_anchor, control)
-        self.rail_nav_anchor += 1
+        self.nav_layout.insertWidget(self.nav_layout.count() - 1, control)
         self.nav_buttons[page] = control
 
     def call_service(self, function, **kwargs):

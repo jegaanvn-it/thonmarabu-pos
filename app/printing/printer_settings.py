@@ -14,6 +14,8 @@ class PrinterSettings:
     printer_name: str = ""
     paper_width_mm: int = 80
     font_family: str = "Segoe UI"
+    restaurant_name: str = "THONMARABU"
+    restaurant_subtitle: str = "SUVIGAARA UNAVAGAM"
     restaurant_address: str = ""
     restaurant_phone: str = ""
 
@@ -23,11 +25,15 @@ class PrinterSettings:
         for field_name, value, maximum in (
             ("printer name", self.printer_name, 256),
             ("font family", self.font_family, 128),
+            ("restaurant name", self.restaurant_name, 120),
+            ("restaurant subtitle", self.restaurant_subtitle, 160),
             ("restaurant address", self.restaurant_address, 500),
             ("restaurant phone", self.restaurant_phone, 80),
         ):
             if not isinstance(value, str) or len(value) > maximum:
                 raise ValueError(f"Invalid {field_name} setting.")
+        if not self.restaurant_name.strip():
+            raise ValueError("Restaurant name cannot be blank.")
 
 
 def printer_settings_path() -> Path:

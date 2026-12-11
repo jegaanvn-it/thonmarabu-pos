@@ -15,7 +15,11 @@ analysis = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=DATA_FILES,
-    hiddenimports=["PySide6.QtSvg"],
+    hiddenimports=[
+        "PySide6.QtSvg",
+        # migrations/env.py is bundled as data and loaded dynamically by Alembic.
+        "logging.config",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

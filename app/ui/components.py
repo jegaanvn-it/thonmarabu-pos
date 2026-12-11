@@ -19,9 +19,14 @@ def rupees(paise: int) -> str:
     return f"₹{paise // 100:,}.{paise % 100:02d}"
 
 
+def rupees_input(paise: int) -> str:
+    return f"{paise / 100:.2f}"
+
+
 def parse_rupees(text: str, *, allow_zero: bool = True) -> int:
     try:
-        amount = Decimal(text.strip().replace(",", ""))
+        cleaned = text.strip().lstrip("₹").strip().replace(",", "")
+        amount = Decimal(cleaned)
     except (InvalidOperation, AttributeError) as error:
         raise ValueError("Enter a valid rupee amount") from error
     if not amount.is_finite() or amount < 0 or (not allow_zero and amount == 0):
@@ -166,6 +171,16 @@ def _line_icon(name: str) -> QIcon:
         painter.drawLine(11, 18, 11, 6)
         painter.drawLine(17, 18, 17, 9)
         painter.drawLine(3, 4, 21, 4)
+    elif name == "history":
+        path.addRoundedRect(4, 3, 16, 18, 2, 2)
+        painter.drawPath(path)
+        painter.drawLine(8, 8, 16, 8)
+        painter.drawLine(8, 12, 16, 12)
+        painter.drawLine(8, 16, 13, 16)
+    elif name == "audit":
+        painter.drawEllipse(5, 5, 11, 11)
+        painter.drawLine(14, 14, 20, 20)
+        painter.drawLine(8, 10, 13, 10)
     elif name == "settings":
         painter.drawLine(4, 6, 20, 6)
         painter.drawLine(4, 12, 20, 12)

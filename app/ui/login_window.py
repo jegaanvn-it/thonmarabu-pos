@@ -8,6 +8,7 @@ from datetime import date
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QDateEdit,
     QFormLayout,
     QFrame,
@@ -18,16 +19,19 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from app import models
 from app.services import auth_service
 from app.services.session_state import AuthSession
 from app.ui.components import button, heading, panel
-from app.ui.dialogs import PasswordChangeDialog
+from app.ui.dialogs import PasswordChangeDialog, SecretPrompt
 from app.ui.theme import BRASS, COPPER, PARCHMENT
 
 
@@ -43,35 +47,56 @@ class LoginWindow(QMainWindow):
         self.on_authenticated = on_authenticated
         self._recovery_key: str | None = None
         self.setWindowTitle("THONMARABU POS · Staff entrance")
-        self.setMinimumSize(620, 600)
-        self.resize(720, 700)
+        self.setMinimumSize(420, 340)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self.resize(min(780, max(440, available.width() - 24)), min(680, max(350, available.height() - 24)))
+        else:
+            self.resize(740, 660)
 
         root = QWidget()
         root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(26, 26, 26, 26)
-        root_layout.addWidget(self._identity_panel(), 1)
+        root_layout.setContentsMargins(18, 18, 18, 18)
+        root_layout.setSpacing(14)
+        self.identity_panel = self._identity_panel()
+        root_layout.addWidget(self.identity_panel, 1)
+
         self.stack = QStackedWidget()
         self.stack.addWidget(self._login_panel())
         self.stack.addWidget(self._setup_panel())
         self.stack.addWidget(self._recovery_panel())
-        root_layout.addWidget(self.stack, 1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.stack)
+        root_layout.addWidget(scroll, 2)
         self.setCentralWidget(root)
         self._refresh_setup_state()
+        self._update_responsive_layout()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self) -> None:
+        if hasattr(self, "identity_panel"):
+            self.identity_panel.setVisible(self.width() >= 700)
 
     def _identity_panel(self) -> QWidget:
         frame = panel()
-        frame.setMinimumWidth(245)
+        frame.setMinimumWidth(220)
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(24, 26, 24, 26)
+        layout.setContentsMargins(20, 22, 20, 22)
         mark = QLabel("T")
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mark.setStyleSheet(
-            f"font-family: Georgia; font-size: 74px; color: {BRASS}; border: 1px solid #524a3a;"
-            " padding: 12px;"
+            f"font-family: Georgia; font-size: 68px; color: {BRASS}; border: 1px solid #524a3a;"
+            " padding: 10px;"
         )
         layout.addWidget(mark)
         title = QLabel("THONMARABU\nSuvigaara Unavagam")
-        title.setStyleSheet(f"font: bold 22px Georgia; color: {PARCHMENT};")
+        title.setStyleSheet(f"font: bold 20px Georgia; color: {PARCHMENT};")
         layout.addWidget(title)
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
@@ -91,7 +116,7 @@ class LoginWindow(QMainWindow):
     def _login_panel(self) -> QWidget:
         frame = panel()
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(28, 28, 28, 28)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.addWidget(
             heading("Welcome back", "Staff sign-in", "Use your staff code and password.")
         )
@@ -117,6 +142,11 @@ class LoginWindow(QMainWindow):
         self.setup_link.setAccessibleName("Create first Owner account")
         self.setup_link.clicked.connect(lambda: self.stack.setCurrentIndex(1))
         layout.addWidget(self.setup_link)
+        self.owner_recovery_link = QPushButton("Reset Owner password with recovery key")
+        self.owner_recovery_link.setFlat(True)
+        self.owner_recovery_link.setAccessibleName("Reset Owner password with recovery key")
+        self.owner_recovery_link.clicked.connect(self._recover_owner_password)
+        layout.addWidget(self.owner_recovery_link)
         layout.addStretch(1)
         foot = QLabel("Sales receipts · NOT A TAX INVOICE")
         foot.setObjectName("eyebrow")
@@ -126,7 +156,7 @@ class LoginWindow(QMainWindow):
     def _setup_panel(self) -> QWidget:
         frame = panel()
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(28, 28, 28, 28)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.addWidget(
             heading("Set up your Owner account", "First run", "No default credentials are created.")
         )
@@ -160,6 +190,7 @@ class LoginWindow(QMainWindow):
         create.clicked.connect(self._create_owner)
         layout.addWidget(create)
         back = QPushButton("Back to staff sign-in")
+        back.setAccessibleName("Back to staff sign-in")
         back.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         layout.addWidget(back)
         layout.addStretch(1)
@@ -168,7 +199,7 @@ class LoginWindow(QMainWindow):
     def _recovery_panel(self) -> QWidget:
         frame = panel()
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(28, 28, 28, 28)
+        layout.setContentsMargins(24, 22, 24, 22)
         layout.addWidget(
             heading("Save the recovery key", "Shown once", "Store it away from this computer.")
         )
@@ -199,10 +230,17 @@ class LoginWindow(QMainWindow):
         with self.session_factory() as session:
             needed = auth_service.first_run_setup_required(session)
         self.setup_link.setVisible(needed)
+        self.owner_recovery_link.setVisible(not needed)
         if needed:
             self.stack.setCurrentIndex(1)
         else:
             self.stack.setCurrentIndex(0)
+
+    def reset_for_logout(self) -> None:
+        self.login_password.clear()
+        self.login_error.clear()
+        self._refresh_setup_state()
+        self.login_code.setFocus()
 
     def _create_owner(self) -> None:
         if self.setup_password.text() != self.setup_password_confirm.text():
@@ -248,6 +286,53 @@ class LoginWindow(QMainWindow):
         except Exception as error:
             self.recovery_error.setText(str(error))
 
+    def _recover_owner_password(self) -> None:
+        prompt = SecretPrompt(
+            "Reset Owner password",
+            [
+                ("owner_code", "Owner staff code"),
+                ("recovery_key", "Confirmed installation recovery key"),
+                ("new_password", "New temporary password"),
+            ],
+            self,
+        )
+        prompt.inputs["owner_code"].setEchoMode(QLineEdit.EchoMode.Normal)
+        if prompt.exec() != prompt.DialogCode.Accepted:
+            return
+        values = prompt.values()
+        owner_code = values["owner_code"].strip()
+        recovery_key = values["recovery_key"].strip()
+        new_password = values["new_password"]
+        if not owner_code or not recovery_key or not new_password:
+            QMessageBox.warning(self, "Required", "Enter the Owner staff code, recovery key, and new password.")
+            return
+        try:
+            with self.session_factory() as session:
+                target = session.scalar(
+                    select(models.User)
+                    .join(models.Role)
+                    .where(models.User.user_code == owner_code, models.Role.name == "Owner")
+                )
+                if target is None:
+                    raise ValueError(f"Active Owner '{owner_code}' was not found.")
+                replacement_key = auth_service.reset_owner_password_with_recovery_key(
+                    session,
+                    recovery_key=recovery_key,
+                    target_owner_user_id=target.id,
+                    new_password=new_password,
+                )
+            self._recovery_key = replacement_key
+            self.recovery_display.setPlainText(replacement_key)
+            self.stack.setCurrentIndex(2)
+            QMessageBox.information(
+                self,
+                "Owner password reset",
+                "The Owner password was reset and a new recovery key was issued. "
+                "Save and confirm the new recovery key, then sign in with the temporary password.",
+            )
+        except Exception as error:
+            QMessageBox.warning(self, "Recovery failed", str(error))
+
     def _login(self) -> None:
         try:
             with self.session_factory() as session:
@@ -270,6 +355,7 @@ class LoginWindow(QMainWindow):
                     )
                     auth_session.must_change_password = False
             self.login_password.clear()
+            self.login_error.clear()
             self.on_authenticated(auth_session)
         except Exception as error:
             self.login_password.clear()
